@@ -9,6 +9,8 @@ mod planner;
 #[cfg(feature = "screens")]
 mod screens;
 mod store;
+#[cfg(feature = "screens")]
+mod studies;
 mod view;
 
 use gpui_kit::{
@@ -24,6 +26,9 @@ gpui_kit::actions!(planner, [Quit]);
 fn main() -> gpui_kit::Result<()> {
     #[cfg(feature = "screens")]
     if std::env::args().any(|arg| arg == "--screens") {
+        if std::env::args().any(|arg| arg == "--mosaic") {
+            return studies::run();
+        }
         return screens::run();
     }
     gpui_kit::application()
