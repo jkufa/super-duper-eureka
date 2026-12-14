@@ -49,3 +49,18 @@ Run `rg 'rounded|corner_radii|radius' crates/app/src`, `just test -p retirement-
 ## Implementation check
 
 The app, Metal renderer and GPUI tests use the same initializer. The chart forwards its accessibility label, native plot layout, crosshair and hover value. Tests check both theme layers and the selected datum. The shared branch passed all 304 tests under `just check`, with the opt-in golden publisher skipped. The compact capture set includes focus, contribution controls and the hover crosshair. Both the 1240 × 840 default size and 1000 × 650 minimum were inspected using example data.
+
+## Six native alternatives
+
+Each alternative starts from the square base `375b5ff` and uses the same example data. Each passed its app tests, focused Clippy and formatting. The local gallery at `target/designs/comparison.html` includes 42 distinct Metal screenshots, seven per design. Render them again from a candidate with `just screens`. Keep the installed plan separate from visual testing.
+
+| Design | Native commit | Principal change |
+| --- | --- | --- |
+| Index | `79c67d22` | White workspace, black actions, account amounts beside names |
+| Slate | `9677f0ee` | Dark controls, blue chart and compact numeric rail |
+| Blueprint | `ce8e3899` | Full-width forecast with horizontally scrolling account navigation |
+| Ledger | `211e8ff5` | Seven-column breakdown above the chart, yearly rows visible below |
+| Signal | `a6020fdb` | Black navigation rail, white workspace, orange series and mark |
+| Axis | `c3c47310` | Large indigo plot with a right-hand account inspector |
+
+The shared branch also has a follow-up hover test and compact capture mode in `70ed506`. Preserve those checks when integrating the chosen candidate.
