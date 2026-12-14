@@ -186,6 +186,9 @@ fn month_deposits<'a>(
         let Some(date) = deposit_date(rule, from).filter(|date| (from..to).contains(date)) else {
             continue;
         };
+        if account.balance_includes_deposits() && date == account.balance_as_of() {
+            continue;
+        }
         let amount = amount::deposit_amount(scenario, rule, date);
         if !amount.is_finite() {
             return Err(ProjectionError::NotFinite {

@@ -47,6 +47,7 @@ pub struct Account {
     included: bool,
     balance: f64,
     balance_as_of: CalendarDate,
+    balance_includes_deposits: bool,
     annual_rate: Option<f64>,
     contributions: Vec<ContributionRule>,
 }
@@ -74,9 +75,14 @@ impl Account {
         self.balance
     }
 
-    /// The balance is true at the start of this day, which is on or before today.
+    /// Interest starts on this day, which is on or before today.
     pub fn balance_as_of(&self) -> CalendarDate {
         self.balance_as_of
+    }
+
+    /// Whether the reported balance already contains deposits dated on its as-of day.
+    pub fn balance_includes_deposits(&self) -> bool {
+        self.balance_includes_deposits
     }
 
     /// Overrides the scenario's annual rate. A fraction: 0.06 is 6 percent.
@@ -135,6 +141,7 @@ impl Account {
             included: raw.included,
             balance,
             balance_as_of,
+            balance_includes_deposits: raw.balance_includes_deposits.unwrap_or(false),
             annual_rate: raw.annual_rate,
             contributions,
         })
