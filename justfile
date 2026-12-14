@@ -12,7 +12,7 @@ fmt-check:
     cargo fmt --all --check
 
 clippy:
-    cargo clippy --locked --workspace --all-targets -- -D warnings
+    cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
 
 # Forward filters to nextest, e.g. just test -p retirement-core
 [positional-arguments]
@@ -28,8 +28,20 @@ shear:
 
 fix:
     cargo fmt --all
-    cargo clippy --fix --workspace --all-targets --allow-dirty
+    cargo clippy --fix --workspace --all-targets --all-features --allow-dirty
 
 # Replace the golden set from the release CLI. Read crates/cli/AGENTS.md first.
 golden:
     cargo test --release -p retirement-cli --test golden -- --ignored --exact publish_the_golden_set
+
+# Run the native app on macOS
+app:
+    cargo run --locked --release -p retirement-app
+
+# Render example screens in target/screens without using personal data
+screens:
+    cargo run --locked -p retirement-app --features screens -- --screens
+
+# Build the signed release bundle in target/release
+package:
+    ./packaging/macos/package.sh
