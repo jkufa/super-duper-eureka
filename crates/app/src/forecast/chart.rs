@@ -149,7 +149,7 @@ impl Chart {
         }))
     }
 
-    fn plot(&self) -> impl IntoElement + use<> {
+    fn plot(&self) -> CrosshairChart {
         let ceiling = upper_bound(
             self.layers
                 .iter()
@@ -510,6 +510,29 @@ mod tests {
     use super::super::tests::{file, scenario};
     use super::{Chart, Mode, Projection, axis_money, upper_bound};
     use serde_json::json;
+
+    #[gpui_kit::test]
+    fn hover_keeps_the_datum_and_crosshair_without_round_markers(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use gpui_kit::{Bounds, component::plot::Plot, point, px, size};
+        cx.update(crate::design::init);
+        cx.update(|cx| {
+            let data = Projection::new(scenario(file()), None).unwrap();
+            let plot = Chart::new(data.into()).plot();
+            let bounds = Bounds::new(point(px(0.), px(0.)), size(px(700.), px(250.)));
+            let cursor = bounds.center();
+            let state = plot.tooltip_state(cursor, bounds, cx).unwrap();
+            let original = plot.0.tooltip_state(cursor, bounds, cx).unwrap();
+            assert_eq!(state.index, original.index);
+            assert_eq!(state.cross_line, original.cross_line);
+            assert!(state.dots.is_empty());
+            assert_eq!(
+                plot.accessibility_label(),
+                Plot::accessibility_label(&plot.0)
+            );
+        });
+    }
 
     #[test]
     fn stacked_heights_and_unstacked_tooltip_values_are_distinct() {

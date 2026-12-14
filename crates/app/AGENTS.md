@@ -10,6 +10,11 @@ Read the GPUI Kit and GPUI sources matching `Cargo.lock` before using an API. Ch
 - Name views for their role, actions with verbs and handlers for the operation. Follow GPUI's `window, cx` argument order, then callbacks. Give interactive elements meaningful accessible names and stable IDs scoped by account or rule ID. Never key a list by position or editable text.
 - Keep focus and scroll handles across frames. Use one scroll owner per region. Virtualise long lists and request detailed traces only when needed. Measure performance in release builds using representative scenarios.
 
+## Visual system
+
+- Use the shared palette and initializer in `src/design.rs` for the app, test fixtures and Metal captures. Update the Kit theme with `Theme::update` so scrollbars, inputs and overlays share its tokens.
+- Keep app surfaces, focus borders, controls and chart swatches square. Preserve keyboard focus indicators and the chart crosshair. Check the 1000 × 650 minimum with `cargo run --locked -p retirement-app --features screens -- --screens --compact` and inspect `target/screens/compact`.
+
 ## Lifetimes and background work
 
 - Store subscriptions and cancellable tasks with their owner. Dropping the handle ends the subscription or cancels the task. Await work or retain its handle. Detach only work that must outlive the view, with explicit error handling.

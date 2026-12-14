@@ -36,17 +36,29 @@ pub fn run() -> gpui_kit::Result<()> {
         cx.set_reduce_motion(true);
     });
     let mut app = None;
-    let handle = cx.open_window(size(px(1240.), px(840.)), |w, cx| {
+    let compact = std::env::args().any(|arg| arg == "--compact");
+    let dimensions = if compact {
+        size(px(1000.), px(650.))
+    } else {
+        size(px(1240.), px(840.))
+    };
+    let handle = cx.open_window(dimensions, |w, cx| {
         let planner = cx.new(|cx| Planner::new(date(), w, cx));
         app = Some(planner.clone());
         cx.new(|cx| Root::new(planner, w, cx))
     })?;
     let app = app.ok_or_else(|| std::io::Error::other("Window did not open"))?;
     let output = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/screens");
+    let output = if compact {
+        output.join("compact")
+    } else {
+        output
+    };
     std::fs::create_dir_all(&output)?;
     for (screen, button) in [
         ("welcome", None),
         ("portfolio", Some("example")),
+        ("hover", None),
         ("assumptions", Some("assumptions")),
         ("account", Some("editor-cancel")),
         ("rule", Some("add-rule")),
@@ -73,8 +85,10 @@ pub fn run() -> gpui_kit::Result<()> {
                 _ => {}
             }
             window.render_frame(cx);
-            if screen == "portfolio" {
-                window.hover("forecast-total", cx);
+            match screen {
+                "portfolio" => window.hover("forecast-total", cx),
+                "hover" => window.hover("forecast-plot", cx),
+                _ => {}
             }
         })?;
         cx.run_until_parked();

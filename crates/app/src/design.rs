@@ -16,6 +16,7 @@ pub const PAPER: u32 = 0xffffff;
 pub const PALE: u32 = 0xf5f5f5;
 pub const SELECTED: u32 = 0xeaeaea;
 pub const FOCUS: u32 = 0xdbeafe;
+pub const RING: u32 = 0x1762d7;
 pub const LOSS: u32 = 0xb42328;
 pub const WARN: u32 = 0x904a08;
 pub const WARNING_BG: u32 = 0xfff5e5;
@@ -35,6 +36,10 @@ pub fn init(cx: &mut App) {
         theme.focus_ring = false;
         theme.colors.primary = rgb(ACCENT).into();
         theme.colors.primary_foreground = rgb(ON_ACCENT).into();
+        theme.colors.primary_hover = rgb(HOVER).into();
+        theme.colors.primary_active = rgb(PRESSED).into();
+        theme.colors.input = rgb(LINE).into();
+        theme.colors.ring = rgb(RING).into();
         theme.colors.border = rgb(LINE).into();
     });
 }
