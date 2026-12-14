@@ -14,11 +14,11 @@ impl Planner {
                     .into_iter()
                     .enumerate()
                     .map(|(i, height)| {
-                        div()
-                            .h(px(height))
-                            .w(px(14.))
-                            .rounded(px(4.))
-                            .bg(rgb(if i < 6 { 0x9ddccc } else { 0x218e78 }))
+                        div().h(px(height)).w(px(14.)).bg(rgb(if i < 6 {
+                            crate::design::LINE
+                        } else {
+                            crate::design::ACCENT
+                        }))
                     }),
             );
         let intro = col()
@@ -27,7 +27,7 @@ impl Planner {
             .max_w(px(430.))
             .child(
                 label()
-                    .text_color(rgb(TEAL))
+                    .text_color(rgb(ACCENT))
                     .child("Your retirement forecast"),
             )
             .child(
@@ -36,7 +36,7 @@ impl Planner {
                     .line_height(px(36.))
                     .child("Start with your balances"),
             )
-            .child(div().text_color(rgb(0x385b54)).child(concat!(
+            .child(div().text_color(rgb(crate::design::MUTED)).child(concat!(
                 "See how contributions and growth could change your savings over time. ",
                 "Add accounts individually or bring them in from Fidelity."
             )));
@@ -46,8 +46,7 @@ impl Planner {
             .label("Add manually")
             .on_click(cx.listener(|this, _, w, cx| this.edit(Edit::Account(None), w, cx)));
         let hero = col()
-            .bg(rgb(0xe3f4ed))
-            .rounded(px(16.))
+            .bg(rgb(crate::design::PALE))
             .p(px(30.))
             .gap(px(20.))
             .child(row().justify_between().child(intro).child(illustration))
@@ -179,7 +178,7 @@ impl Planner {
                             Button::new("delete-account")
                                 .label("Remove account")
                                 .ghost()
-                                .text_color(rgb(0xb44737))
+                                .text_color(rgb(crate::design::LOSS))
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     this.confirm(Change::DeleteAccount(id.to_owned()), window, cx)
                                 })),

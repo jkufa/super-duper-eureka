@@ -1,3 +1,4 @@
+use crate::design::{ACCENT, CANVAS, INK, LINE, MUTED, PAPER, WARN};
 mod fidelity;
 mod portfolio;
 
@@ -15,14 +16,6 @@ use gpui_kit::{
     App, Context, Div, ElementId, FontWeight, SharedString, TestSupportExt, Window, div,
     prelude::*, px, rgb, rgba,
 };
-
-const INK: u32 = 0x182331;
-const MUTED: u32 = 0x657284;
-const LINE: u32 = 0xe3e8ee;
-const TEAL: u32 = 0x007963;
-const BG: u32 = 0xf6f7f9;
-const WHITE: u32 = 0xffffff;
-const WARN: u32 = 0x9b4a1c;
 
 fn row() -> Div {
     div().flex().items_center().gap(px(10.))
@@ -47,10 +40,9 @@ fn card() -> Div {
         .flex_none()
         .p(px(22.))
         .gap(px(16.))
-        .bg(rgb(WHITE))
+        .bg(rgb(PAPER))
         .border_1()
         .border_color(rgb(LINE))
-        .rounded(px(12.))
 }
 fn title() -> Div {
     div()
@@ -60,9 +52,8 @@ fn title() -> Div {
 }
 fn notice(text: impl Into<SharedString>) -> Div {
     div()
-        .bg(rgb(0xfff3e6))
+        .bg(rgb(crate::design::WARNING_BG))
         .text_color(rgb(WARN))
-        .rounded(px(8.))
         .p(px(12.))
         .child(text.into())
 }
@@ -71,12 +62,11 @@ fn action(id: impl Into<ElementId>, text: impl Into<SharedString>, cx: &App) -> 
         .label(text)
         .custom(
             ButtonCustomVariant::new(cx)
-                .foreground(rgb(WHITE).into())
-                .hover(rgb(0x006a56).into())
-                .active(rgb(0x005744).into()),
+                .foreground(rgb(crate::design::ON_ACCENT).into())
+                .hover(rgb(crate::design::HOVER).into())
+                .active(rgb(crate::design::PRESSED).into()),
         )
-        .bg(rgb(TEAL))
-        .rounded(px(7.))
+        .bg(rgb(ACCENT))
         .px(px(14.))
 }
 fn brand() -> Div {
@@ -87,9 +77,8 @@ fn brand() -> Div {
         .w(px(32.))
         .h(px(32.))
         .pb(px(7.))
-        .rounded(px(9.))
-        .bg(rgb(TEAL))
-        .children([8., 13., 18.].map(|h| div().rounded(px(2.)).w(px(4.)).h(px(h)).bg(rgb(WHITE))))
+        .bg(rgb(ACCENT))
+        .children([8., 13., 18.].map(|h| div().w(px(4.)).h(px(h)).bg(rgb(PAPER))))
 }
 
 impl Planner {
@@ -99,7 +88,7 @@ impl Planner {
             .flex_none()
             .h_full()
             .w(px(242.))
-            .bg(rgb(WHITE))
+            .bg(rgb(PAPER))
             .border_r_1()
             .border_color(rgb(LINE))
             .px(px(14.))
@@ -117,7 +106,9 @@ impl Planner {
                     .justify_start()
                     .label("Portfolio")
                     .ghost()
-                    .when(overview, |b| b.bg(rgb(0xe4f5ef)).text_color(rgb(TEAL)))
+                    .when(overview, |b| {
+                        b.bg(rgb(crate::design::SELECTED)).text_color(rgb(ACCENT))
+                    })
                     .on_click(cx.listener(|this, _, _, cx| this.select(None, cx))),
             )
             .child(
@@ -164,18 +155,18 @@ impl Planner {
                             .h(px(59.))
                             .w_full()
                             .justify_start()
-                            .when(selected, |b| b.bg(rgb(0xe4f5ef)))
+                            .when(selected, |b| b.bg(rgb(crate::design::SELECTED)))
                             .child(
                                 row()
                                     .w_full()
                                     .gap(px(9.))
-                                    .child(div().flex_none().w(px(9.)).h(px(9.)).rounded_full().bg(
-                                        rgb(if a.included {
+                                    .child(div().flex_none().w(px(9.)).h(px(9.)).bg(rgb(
+                                        if a.included {
                                             account_color(i)
                                         } else {
                                             0xb0b8c1
-                                        }),
-                                    ))
+                                        },
+                                    )))
                                     .child(
                                         col()
                                             .gap(px(2.))
@@ -185,7 +176,7 @@ impl Planner {
                                                 label()
                                                     .truncate()
                                                     .text_color(rgb(if selected {
-                                                        TEAL
+                                                        ACCENT
                                                     } else {
                                                         INK
                                                     }))
@@ -248,7 +239,7 @@ impl Planner {
                             "Fidelity connection"
                         })
                         .when(self.show_connections, |b| {
-                            b.bg(rgb(0xe4f5ef)).text_color(rgb(TEAL))
+                            b.bg(rgb(crate::design::SELECTED)).text_color(rgb(ACCENT))
                         })
                         .on_click(cx.listener(|this, _, _, cx| this.browse(cx))),
                 )
@@ -266,7 +257,6 @@ impl Planner {
         card()
             .occlude()
             .w(px(436.))
-            .shadow_xl()
             .on_key_down(cx.listener(|this, event: &gpui_kit::KeyDownEvent, _, cx| {
                 if event.keystroke.key == "escape" {
                     this.overlay = None;
@@ -308,11 +298,10 @@ impl Planner {
                     row()
                         .justify_between()
                         .p(px(12.))
-                        .rounded(px(9.))
-                        .bg(rgb(0xdff4ee))
+                        .bg(rgb(crate::design::PALE))
                         .child(
                             label()
-                                .text_color(rgb(TEAL))
+                                .text_color(rgb(ACCENT))
                                 .child("Example plan · Changes won’t be saved"),
                         )
                         .child(
@@ -343,7 +332,7 @@ impl Render for Planner {
             .relative()
             .size_full()
             .flex()
-            .bg(rgb(BG))
+            .bg(rgb(CANVAS))
             .text_color(rgb(INK))
             .text_size(px(14.))
             .line_height(px(20.));

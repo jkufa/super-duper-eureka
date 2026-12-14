@@ -151,7 +151,7 @@ fn no_exposure_is_distinct_from_a_return_of_zero() {
 
 #[gpui_kit::test]
 fn chart_modes_hover_and_layout_at_minimum_width(cx: &mut TestAppContext) {
-    cx.update(gpui_kit::init);
+    cx.update(crate::design::init);
     cx.update(|cx| cx.set_reduce_motion(true));
     let (_, cx) = cx.add_window_view(|window, cx| {
         Root::new(
@@ -186,7 +186,7 @@ fn chart_modes_hover_and_layout_at_minimum_width(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn month_inspection_and_band_changes_follow_real_clicks(cx: &mut TestAppContext) {
-    cx.update(gpui_kit::init);
+    cx.update(crate::design::init);
     cx.update(|cx| cx.set_reduce_motion(true));
     let (_, cx) = cx.add_window_view(|window, cx| {
         Root::new(
@@ -220,7 +220,7 @@ fn month_inspection_and_band_changes_follow_real_clicks(cx: &mut TestAppContext)
 
 #[gpui_kit::test]
 fn long_forecasts_page_by_year_and_keep_the_partial_final_month(cx: &mut TestAppContext) {
-    cx.update(gpui_kit::init);
+    cx.update(crate::design::init);
     let mut raw = file();
     raw["endDate"] = json!("2066-01-12");
     let (_, cx) = cx.add_window_view(|window, cx| {

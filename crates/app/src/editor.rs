@@ -21,7 +21,7 @@ use retirement_core::date::CalendarDate;
 use crate::model::Plan;
 use account::AccountForm;
 use assumptions::Assumptions;
-use controls::{INK, LINE, MUTED, Problem, TEAL, row};
+use controls::{ACCENT, INK, LINE, MUTED, Problem, row};
 use rule::RuleForm;
 
 pub enum Edit {
@@ -174,9 +174,9 @@ impl Editor {
 
     fn footer(&self, action: &'static str, cx: &Context<Self>) -> Div {
         let primary = ButtonCustomVariant::new(cx)
-            .foreground(rgb(0xffffff).into())
-            .hover(rgb(0x006a56).into())
-            .active(rgb(0x005744).into());
+            .foreground(rgb(crate::design::ON_ACCENT).into())
+            .hover(rgb(crate::design::HOVER).into())
+            .active(rgb(crate::design::PRESSED).into());
         div()
             .flex()
             .flex_col()
@@ -193,7 +193,7 @@ impl Editor {
                         .test_support()
                         .role(Role::Alert)
                         .aria_label(problem.message.clone())
-                        .text_color(rgb(0xae332d))
+                        .text_color(rgb(crate::design::LOSS))
                         .child(problem.message.clone()),
                 )
             })
@@ -204,7 +204,6 @@ impl Editor {
                     .child(
                         Button::new("editor-cancel")
                             .label("Cancel")
-                            .rounded(px(7.))
                             .px(px(16.))
                             .on_click(cx.listener(|_, _, _, cx| cx.emit(EditorEvent::Cancel))),
                     )
@@ -213,8 +212,7 @@ impl Editor {
                             Button::new("editor-save")
                                 .label(action)
                                 .custom(primary)
-                                .bg(rgb(TEAL))
-                                .rounded(px(7.))
+                                .bg(rgb(ACCENT))
                                 .px(px(16.))
                                 .on_click(
                                     cx.listener(|editor, _, window, cx| editor.save(window, cx)),
@@ -248,9 +246,7 @@ impl Render for Editor {
             .flex_col()
             .w(px(540.).min(viewport.width - px(32.)))
             .max_h(px(680.).min(viewport.height - px(48.)))
-            .bg(rgb(0xffffff))
-            .rounded(px(15.))
-            .shadow_xl()
+            .bg(rgb(crate::design::PAPER))
             .text_color(rgb(INK))
             .text_size(px(13.))
             .line_height(px(18.))

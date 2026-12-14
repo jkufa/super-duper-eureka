@@ -355,7 +355,7 @@ mod tests {
     fn empty_discovery_keeps_the_portal_pending_and_distinguishes_connected_logins(
         cx: &mut TestAppContext,
     ) {
-        cx.update(gpui_kit::init);
+        cx.update(crate::design::init);
         let (planner, cx) =
             cx.add_window_view(|w, cx| Planner::new(crate::planner::today(), w, cx));
         planner.update(cx, |app, cx| {

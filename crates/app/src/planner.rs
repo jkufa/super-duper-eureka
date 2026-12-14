@@ -367,7 +367,7 @@ mod tests {
 
     #[gpui_kit::test]
     fn completed_write_rebuilds_a_forecast_that_expired_while_saving(cx: &mut TestAppContext) {
-        cx.update(gpui_kit::init);
+        cx.update(crate::design::init);
         let folder = env::temp_dir().join(crate::model::new_id());
         let store = Arc::new(Store::at(folder.clone()).unwrap());
         let (planner, cx) = cx.add_window_view(|w, cx| Planner::new(earlier(), w, cx));
@@ -391,7 +391,7 @@ mod tests {
 
     #[gpui_kit::test]
     fn new_day_report_arriving_before_timer_is_persisted(cx: &mut TestAppContext) {
-        cx.update(gpui_kit::init);
+        cx.update(crate::design::init);
         let folder = env::temp_dir().join(crate::model::new_id());
         let store = Arc::new(Store::at(folder.clone()).unwrap());
         let (planner, cx) = cx.add_window_view(|w, cx| Planner::new(earlier(), w, cx));
@@ -428,7 +428,7 @@ mod tests {
 
     #[gpui_kit::test]
     fn closing_waits_for_writes_and_a_failure_keeps_the_app_open(cx: &mut TestAppContext) {
-        cx.update(gpui_kit::init);
+        cx.update(crate::design::init);
         let folder = env::temp_dir().join(crate::model::new_id());
         let store = Store::at(folder.clone()).unwrap();
         fs::remove_dir_all(folder).unwrap();

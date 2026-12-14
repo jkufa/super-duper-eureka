@@ -6,7 +6,7 @@ use retirement_core::scenario::{
     ContributionType, GrowthCadence, GrowthKind, Placement, SalaryBasis,
 };
 
-use super::controls::{Choice, DATE, Field, Picker, Problem, TEAL, Unit, hint, row, segments};
+use super::controls::{ACCENT, Choice, DATE, Field, Picker, Problem, Unit, hint, row, segments};
 use super::{Editor, Form, Rows};
 use crate::model::{Growth, Plan, Rule, Timing, new_id};
 
@@ -386,7 +386,7 @@ impl RuleForm {
                 div().flex().items_center().h(px(33.)).child(
                     Switch::new("rule-enabled")
                         .label("Enabled")
-                        .color(rgb(TEAL))
+                        .color(rgb(ACCENT))
                         .checked(self.enabled)
                         .on_change(cx.listener(|editor, value: &bool, _, cx| {
                             if let Form::Rule(fields) = &mut editor.form {

@@ -15,7 +15,7 @@ use retirement_core::{
 };
 
 use super::{
-    Forecast, INK, LINE, LOSS, MONTHS, MUTED, PALE, TEAL, amount_text, button, choice, column,
+    ACCENT, Forecast, INK, LINE, LOSS, MONTHS, MUTED, PALE, amount_text, button, choice, column,
     data::{Holding, Period, Projection, Year},
     date_text, dot, grouped, label, panel, percent, row, switch, title,
 };
@@ -168,7 +168,7 @@ impl Results {
                         button(id)
                             .test_support()
                             .aria_label(format!("{name} years"))
-                            .text_color(rgb(TEAL))
+                            .text_color(rgb(ACCENT))
                             .child(name)
                             .on_click(cx.listener(move |forecast, _, _, cx| {
                                 forecast.results.page = page;
@@ -236,10 +236,10 @@ impl Results {
                 ))
                 .aria_expanded(open)
                 .text_size(px(12.))
-                .text_color(rgb(0x435468))
+                .text_color(rgb(crate::design::MUTED))
                 .px(px(24.))
                 .h(px(35.))
-                .hover(|style| style.bg(rgb(0xeaf0f4)))
+                .hover(|style| style.bg(rgb(crate::design::PALE)))
                 .on_click(cx.listener(move |forecast, _, _, cx| {
                     forecast.results.toggle_month(&forecast.projection, index);
                     cx.notify();
@@ -304,7 +304,7 @@ impl Detail {
             .py(px(14.))
             .gap(px(15.))
             .text_size(px(12.))
-            .bg(rgb(0xecf5f3));
+            .bg(rgb(crate::design::SELECTED));
         match &self.steps {
             Ok(steps) => view.children(steps.iter().map(Step::render)),
             Err(message) => view.child(div().text_color(rgb(LOSS)).child(message.to_owned())),

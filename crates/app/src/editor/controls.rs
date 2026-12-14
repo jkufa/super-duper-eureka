@@ -1,3 +1,4 @@
+pub(super) use crate::design::{ACCENT, INK, LINE, MUTED};
 use gpui_kit::component::{
     IndexPath,
     button::{Button, ButtonVariants},
@@ -11,10 +12,6 @@ use retirement_core::date::CalendarDate;
 
 use super::Editor;
 
-pub(super) const INK: u32 = 0x182331;
-pub(super) const MUTED: u32 = 0x657284;
-pub(super) const LINE: u32 = 0xe3e8ee;
-pub(super) const TEAL: u32 = 0x007963;
 pub(super) const DATE: &str = "YYYY-MM-DD";
 
 #[derive(Clone, Copy)]
@@ -140,10 +137,11 @@ impl Field {
             .accessibility_id(self.id)
             .aria_label(label)
             .h(px(33.))
-            .rounded(px(7.))
             .text_size(px(14.))
             .when(invalid == Some(self.id), |input| {
-                input.focus_bordered(false).border_color(rgb(0xc43931))
+                input
+                    .focus_bordered(false)
+                    .border_color(rgb(crate::design::LOSS))
             })
     }
 
@@ -250,8 +248,7 @@ pub(super) fn segments<T: Copy + PartialEq + 'static>(
         .h(px(33.))
         .p(px(3.))
         .gap(px(2.))
-        .bg(rgb(0xf0f3f6))
-        .rounded(px(8.))
+        .bg(rgb(crate::design::PALE))
         .children(options.iter().map(|&(value, id, text)| {
             Button::new(id)
                 .label(text)
@@ -262,10 +259,9 @@ pub(super) fn segments<T: Copy + PartialEq + 'static>(
                 .min_w_0()
                 .px(px(3.))
                 .h_full()
-                .rounded(px(6.))
                 .text_color(rgb(MUTED))
                 .when(current == value, |button| {
-                    button.bg(rgb(0xffffff)).shadow_xs().text_color(rgb(TEAL))
+                    button.bg(rgb(crate::design::PAPER)).text_color(rgb(ACCENT))
                 })
                 .on_click(cx.listener(move |editor, _, window, cx| {
                     change(editor, value, window, cx);

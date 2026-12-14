@@ -1,4 +1,5 @@
 mod connections;
+mod design;
 mod editor;
 mod forecast;
 mod model;
@@ -10,9 +11,7 @@ mod view;
 
 use gpui_kit::{
     App, Bounds, KeyBinding, Menu, MenuItem, TitlebarOptions, WindowBounds, WindowOptions,
-    component::{Theme, ThemeMode},
-    prelude::*,
-    px, size,
+    prelude::*, px, size,
 };
 
 use planner::Planner;
@@ -27,8 +26,7 @@ fn main() -> gpui_kit::Result<()> {
     gpui_kit::application()
         .with_assets(gpui_kit::assets::Assets)
         .run(|cx| {
-            gpui_kit::init(cx);
-            Theme::change(ThemeMode::Light, None, cx);
+            crate::design::init(cx);
             cx.bind_keys([
                 KeyBinding::new("cmd-q", Quit, None),
                 KeyBinding::new("cmd-w", Quit, None),

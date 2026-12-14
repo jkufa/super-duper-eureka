@@ -5,7 +5,7 @@ use retirement_core::date::CalendarDate;
 use retirement_core::scenario::AccountKind;
 
 use super::controls::{
-    DATE, Field, MUTED, Problem, TEAL, Unit, hint, labelled, percent, row, segments,
+    ACCENT, DATE, Field, MUTED, Problem, Unit, hint, labelled, percent, row, segments,
 };
 use super::{Editor, Form, Rows};
 use crate::model::{Account, Plan, new_id};
@@ -162,7 +162,7 @@ impl AccountForm {
                     field
                         .input(label, invalid)
                         .readonly(true)
-                        .bg(rgb(0xf6f7f9))
+                        .bg(rgb(crate::design::CANVAS))
                         .text_color(rgb(MUTED))
                         .when(prefix, |input| input.prefix("$")),
                 )
@@ -215,7 +215,7 @@ impl AccountForm {
                     .child(
                         Switch::new("account-included")
                             .accessibility_label("Include in plan totals")
-                            .color(rgb(TEAL))
+                            .color(rgb(ACCENT))
                             .checked(self.included)
                             .on_change(cx.listener(|editor, value: &bool, _, cx| {
                                 if let Form::Account(fields) = &mut editor.form {

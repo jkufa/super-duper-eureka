@@ -26,7 +26,7 @@ fn snapshot(balance: f64) -> AccountReport {
 
 #[gpui_kit::test]
 fn full_plan_from_manual_entry_to_portfolio(cx: &mut TestAppContext) {
-    cx.update(gpui_kit::init);
+    cx.update(crate::design::init);
     let mut app = None;
     let (_, cx) = cx.add_window_view(|window, cx| {
         let planner = cx.new(|cx| Planner::new(date(), window, cx));
@@ -66,7 +66,7 @@ fn full_plan_from_manual_entry_to_portfolio(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn imported_balances_survive_partial_refresh_and_deferred_edits(cx: &mut TestAppContext) {
-    cx.update(gpui_kit::init);
+    cx.update(crate::design::init);
     let mut app = None;
     let (_, cx) = cx.add_window_view(|window, cx| {
         let planner = cx.new(|cx| Planner::new(date(), window, cx));
@@ -159,7 +159,7 @@ fn delayed_identity_excludes_only_the_duplicate_and_preserves_both_rules() {
 
 #[gpui_kit::test]
 fn confirmation_contains_reverse_tab_and_escape_cancels(cx: &mut TestAppContext) {
-    cx.update(gpui_kit::init);
+    cx.update(crate::design::init);
     let mut app = None;
     let (_, cx) = cx.add_window_view(|window, cx| {
         let planner = cx.new(|cx| Planner::new(date(), window, cx));
@@ -202,7 +202,7 @@ fn summary_names_the_pay_basis_for_recurring_salary_rules() {
 
 #[gpui_kit::test]
 fn link_existing_and_change_the_deposit_cutoff_until_the_next_fetch_day(cx: &mut TestAppContext) {
-    cx.update(gpui_kit::init);
+    cx.update(crate::design::init);
     let mut app = None;
     let (_, cx) = cx.add_window_view(|window, cx| {
         let planner = cx.new(|cx| Planner::new(date(), window, cx));

@@ -1,3 +1,4 @@
+use crate::design::{ACCENT, INK, LINE, LOSS, MUTED, PALE, PAPER, SERIES};
 mod chart;
 mod data;
 mod results;
@@ -21,23 +22,12 @@ use chart::Chart;
 use data::Projection;
 use results::Results;
 
-const INK: u32 = 0x182331;
-const MUTED: u32 = 0x657284;
-const TEAL: u32 = 0x007963;
-const LINE: u32 = 0xe3e8ee;
-const PAPER: u32 = 0xffffff;
-const PALE: u32 = 0xf5f8fa;
-const LOSS: u32 = 0xb14d37;
 const MONTHS: [&str; 12] = [
     "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
 ];
 
 pub fn account_color(index: usize) -> u32 {
-    const COLORS: [u32; 10] = [
-        0x089884, 0x4589df, 0x9386e8, 0xe5a24c, 0x42b8c5, 0xcc7394, 0x3474a2, 0x8ca851, 0x6857b1,
-        0xcb7541,
-    ];
-    COLORS[index % COLORS.len()]
+    SERIES[index % SERIES.len()]
 }
 
 pub fn money(amount: f64) -> String {
@@ -118,14 +108,13 @@ fn panel() -> Div {
     column()
         .w_full()
         .flex_none()
-        .rounded(px(12.))
         .bg(rgb(PAPER))
         .border_1()
         .border_color(rgb(LINE))
 }
 
 fn dot(color: u32) -> Div {
-    div().flex_none().size(px(9.)).rounded_full().bg(rgb(color))
+    div().flex_none().size(px(9.)).bg(rgb(color))
 }
 
 fn button(id: impl Into<ElementId>) -> Stateful<Div> {
@@ -134,32 +123,25 @@ fn button(id: impl Into<ElementId>) -> Stateful<Div> {
         .role(Role::Button)
         .cursor_pointer()
         .tab_index(0)
-        .focus_visible(|style| style.bg(rgb(0xd4f0e9)))
+        .focus_visible(|style| style.bg(rgb(crate::design::FOCUS)))
 }
 
 fn switch() -> Div {
-    row()
-        .flex_none()
-        .p(px(3.))
-        .rounded(px(8.))
-        .bg(rgb(0xeff2f5))
+    row().flex_none().p(px(3.)).bg(rgb(crate::design::PALE))
 }
 
 fn choice(id: &'static str, text: &'static str, active: bool) -> Stateful<Div> {
     button(id)
         .aria_label(text)
         .aria_selected(active)
-        .rounded(px(6.))
         .px(px(12.))
         .h(px(27.))
         .text_size(px(12.))
         .line_height(px(17.))
         .font_weight(FontWeight::MEDIUM)
         .text_color(rgb(MUTED))
-        .when(active, |item| {
-            item.bg(rgb(PAPER)).text_color(rgb(TEAL)).shadow_sm()
-        })
-        .hover(|item| item.text_color(rgb(TEAL)))
+        .when(active, |item| item.bg(rgb(PAPER)).text_color(rgb(ACCENT)))
+        .hover(|item| item.text_color(rgb(ACCENT)))
         .child(text)
 }
 
@@ -204,7 +186,7 @@ impl Forecast {
                 metric(
                     "Interest",
                     amount_text(totals.interest),
-                    if totals.interest < 0. { LOSS } else { TEAL },
+                    if totals.interest < 0. { LOSS } else { ACCENT },
                 ),
                 metric(
                     rate_label(data),

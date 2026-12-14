@@ -1,12 +1,17 @@
 use std::rc::Rc;
 
 use gpui_kit::{
-    Div, FontWeight, Role, SharedString, Window, base::TestSupportExt, component::chart::AreaChart,
-    div, linear_color_stop, linear_gradient, prelude::*, px, rgb, rgba,
+    AnyElement, App, Bounds, Div, ElementId, FontWeight, Pixels, Point, Role, SharedString, Window,
+    base::TestSupportExt,
+    component::chart::AreaChart,
+    component::plot::{Plot, PlotElement, TooltipState},
+    div, linear_color_stop, linear_gradient,
+    prelude::*,
+    px, rgb, rgba,
 };
 
 use super::{
-    INK, LINE, MONTHS, MUTED, TEAL, account_color, amount_text, choice, column, data::Projection,
+    ACCENT, INK, LINE, MONTHS, MUTED, account_color, amount_text, choice, column, data::Projection,
     date_text, dot, label, percent, row, switch,
 };
 
@@ -15,6 +20,56 @@ enum Mode {
     Accounts,
     Growth,
     Range,
+}
+
+struct CrosshairChart(AreaChart<usize, SharedString, f64>);
+
+impl IntoElement for CrosshairChart {
+    type Element = PlotElement<Self>;
+    fn into_element(self) -> Self::Element {
+        PlotElement::new(self)
+    }
+}
+
+impl Plot for CrosshairChart {
+    fn id(&self) -> Option<ElementId> {
+        Plot::id(&self.0)
+    }
+    fn accessibility_label(&self) -> Option<SharedString> {
+        Plot::accessibility_label(&self.0)
+    }
+
+    fn prepaint(
+        &mut self,
+        bounds: Bounds<Pixels>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Vec<AnyElement> {
+        self.0.prepaint(bounds, window, cx)
+    }
+    fn paint(&mut self, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
+        self.0.paint(bounds, window, cx);
+    }
+    fn tooltip_state(
+        &self,
+        position: Point<Pixels>,
+        bounds: Bounds<Pixels>,
+        cx: &App,
+    ) -> Option<TooltipState> {
+        let mut state = self.0.tooltip_state(position, bounds, cx)?;
+        state.dots.clear();
+        Some(state)
+    }
+    fn tooltip(
+        &self,
+        state: &TooltipState,
+        cursor: Point<Pixels>,
+        bounds: Bounds<Pixels>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<AnyElement> {
+        self.0.tooltip(state, cursor, bounds, window, cx)
+    }
 }
 
 struct Layer {
@@ -127,7 +182,8 @@ impl Chart {
             .y_padding(0., 0.)
             .y_tick_format(axis_money)
             .tooltip_content(move |&index, _, _| tooltip(&data, &layers, mode, index));
-        self.layers
+        let chart = self
+            .layers
             .iter()
             .enumerate()
             .rev()
@@ -142,7 +198,8 @@ impl Chart {
                         linear_color_stop(fill, 0.),
                         linear_color_stop(fill.blend(rgba(0xffffff36)), 1.),
                     ))
-            })
+            });
+        CrosshairChart(chart)
     }
 }
 
@@ -210,7 +267,7 @@ impl Render for Chart {
                     .children(self.layers.iter().map(|layer| {
                         row().gap(px(7.)).child(dot(layer.color)).child(
                             div()
-                                .text_color(rgb(0x435468))
+                                .text_color(rgb(crate::design::MUTED))
                                 .max_w(px(150.))
                                 .truncate()
                                 .text_size(px(12.))
@@ -276,7 +333,7 @@ fn layers(data: &Projection, mode: Mode) -> Rc<[Layer]> {
         Mode::Range => {
             return [
                 ("Lower", 0x7771cb, 0xeef1fc, &data.lower),
-                ("Baseline", TEAL, 0x99dbce, base),
+                ("Baseline", ACCENT, 0x99dbce, base),
                 ("Higher", 0x3986ce, 0xc7e6fc, &data.higher),
             ]
             .into_iter()

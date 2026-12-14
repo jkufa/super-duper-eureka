@@ -25,20 +25,15 @@ fn snapshot(balance: f64) -> AccountReport {
 }
 
 pub fn run() -> gpui_kit::Result<()> {
-    use gpui_kit::{
-        HeadlessAppContext,
-        assets::Assets,
-        component::{Theme, ThemeMode},
-        platform,
-    };
+    use gpui_kit::{HeadlessAppContext, assets::Assets, platform};
     let mut cx = HeadlessAppContext::with_platform(
         platform::current_platform(true).text_system(),
         std::sync::Arc::new(Assets),
         platform::current_headless_renderer,
     );
     cx.update(|cx| {
-        gpui_kit::init(cx);
-        Theme::change(ThemeMode::Light, None, cx);
+        crate::design::init(cx);
+        cx.set_reduce_motion(true);
     });
     let mut app = None;
     let handle = cx.open_window(size(px(1240.), px(840.)), |w, cx| {
@@ -78,6 +73,9 @@ pub fn run() -> gpui_kit::Result<()> {
                 _ => {}
             }
             window.render_frame(cx);
+            if screen == "portfolio" {
+                window.hover("forecast-total", cx);
+            }
         })?;
         cx.run_until_parked();
         cx.capture_screenshot(handle.into())?

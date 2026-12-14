@@ -1,7 +1,6 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use gpui_kit as gpui;
 use gpui_kit::component::Root;
 use gpui_kit::prelude::*;
 use gpui_kit::test::{ElementSnapshot, TestWindowExt};
@@ -39,7 +38,7 @@ struct WindowTest<'a> {
 impl<'a> WindowTest<'a> {
     fn open(cx: &'a mut TestAppContext, edit: Edit, plan: &Plan) -> Self {
         cx.update(|cx| {
-            gpui::init(cx);
+            crate::design::init(cx);
             cx.set_reduce_motion(true);
         });
         let events = Rc::new(RefCell::new(vec![]));
