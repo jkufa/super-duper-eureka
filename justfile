@@ -1,26 +1,35 @@
-# Install the tools once (Homebrew, 2026-11-27):
+# Install the tools once with Homebrew:
 #   brew install rust just cargo-nextest cargo-deny cargo-shear
-# Versions: rustc 1.100.0, just 1.59.0, cargo-nextest 0.9.152, cargo-deny 0.22.1, cargo-shear 1.14.1.
-# Without Homebrew: cargo install --locked just cargo-nextest cargo-deny cargo-shear
+# To match CI, use rustup with rust-toolchain.toml and the exact versions in
+# .github/workflows/rust.yml: cargo install --locked <tool>@<version>
 
 set shell := ["bash", "-euo", "pipefail", "-c"]
 
-check:
+# Run the same workspace checks as CI
+check: fmt-check clippy (test "--workspace") deny shear
+
+fmt-check:
     cargo fmt --all --check
-    cargo clippy --workspace --all-targets -- -D warnings
-    cargo nextest run --workspace
-    cargo deny check
-    cargo shear
+
+clippy:
+    cargo clippy --locked --workspace --all-targets -- -D warnings
+
+# Forward filters to nextest, e.g. just test -p retirement-core
+[positional-arguments]
+test *args:
+    cargo nextest run --locked "$@"
+
+deny:
+    cargo deny --locked check
+    cargo deny --locked --manifest-path crates/core/Cargo.toml --config crates/core/deny.toml check bans
+
+shear:
+    cargo shear --locked
 
 fix:
     cargo fmt --all
     cargo clippy --fix --workspace --all-targets --allow-dirty
 
-# Rewrites the expected files under crates/cli/tests/golden/ from the release Rust CLI, with the
-# trace files the golden test's trace rule asks for, and replaces the set whole. The case folders,
-# the manifest and the counts in crates/cli/tests/golden.rs must already agree, or nothing changes:
-# to add a case, add its folder with scenario.json and today, its manifest line and its count. A
-# run is refused while another run or the golden tests hold the set, and the next run cleans up
-# after a killed one.
+# Replace the golden set from the release CLI. Read crates/cli/AGENTS.md first.
 golden:
     cargo test --release -p retirement-cli --test golden -- --ignored --exact publish_the_golden_set

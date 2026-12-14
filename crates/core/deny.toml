@@ -1,0 +1,7 @@
+[bans]
+deny = [{ crate = "jiff", reason = "The engine uses jiff-core and never reads a clock" }]
+
+[[bans.features]]
+crate = "proptest"
+deny = ["std", "fork", "timeout", "handle-panics", "hardware-rng"]
+reason = "The engine's property tests use a fixed seed and no OS entropy, clock or files"
