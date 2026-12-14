@@ -17,7 +17,7 @@ use retirement_core::{
 use super::{
     ACCENT, Forecast, INK, LINE, LOSS, MONTHS, MUTED, PALE, amount_text, button, choice, column,
     data::{Holding, Period, Projection, Year},
-    date_text, dot, grouped, label, panel, percent, row, switch, title,
+    date_text, dot, grouped, label, percent, row, switch, title,
 };
 
 const PAGE: usize = 40;
@@ -100,12 +100,12 @@ impl Results {
     pub fn render(&self, data: &Projection, cx: &Context<Forecast>) -> Div {
         let first = self.page * PAGE;
         let last = (first + PAGE).min(data.years.len());
-        panel()
+        column()
+            .flex_none()
             .pb(px(8.))
             .child(
                 row()
-                    .px(px(24.))
-                    .py(px(18.))
+                    .pb(px(18.))
                     .justify_between()
                     .child(
                         column()

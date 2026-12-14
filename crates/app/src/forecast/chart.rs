@@ -166,6 +166,7 @@ impl Chart {
             Mode::Growth => "Starting balance, contributions and interest",
             Mode::Range => "Lower, baseline and higher projected balances",
         };
+        let tick_count = if self.ticks.len() > 96 { 7 } else { 5 };
         let chart = AreaChart::new(0..ticks.len())
             .id("forecast-area")
             .accessibility_label(format!(
@@ -175,8 +176,9 @@ impl Chart {
             .appear(false)
             .linear()
             .x(move |&index| ticks[index].clone())
-            .x_tick_count(if self.ticks.len() > 96 { 7 } else { 5 })
-            .grid_dashed(false)
+            .x_tick_count(tick_count)
+            .grid_columns(tick_count - 1)
+            .grid_dashed(true)
             .y_axis(true)
             .y_domain(0., ceiling)
             .y_padding(0., 0.)
@@ -195,8 +197,8 @@ impl Chart {
                     .stroke(rgb(layer.color))
                     .fill(linear_gradient(
                         180.,
-                        linear_color_stop(fill, 0.),
-                        linear_color_stop(fill.blend(rgba(0xffffff36)), 1.),
+                        linear_color_stop(fill.blend(rgba(0xffffff2a)), 0.),
+                        linear_color_stop(fill.blend(rgba(0xffffff66)), 1.),
                     ))
             });
         CrosshairChart(chart)
@@ -226,16 +228,29 @@ impl Render for Chart {
                     .role(Role::Label)
                     .aria_label(balance.clone())
                     .test_support()
-                    .text_size(px(if balance.len() > 13 { 31. } else { 38. }))
-                    .line_height(px(45.))
-                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_size(px(if balance.len() > 13 { 32. } else { 46. }))
+                    .line_height(px(54.))
+                    .font_weight(FontWeight::MEDIUM)
                     .child(balance),
             );
+        let legend =
+            row()
+                .flex_wrap()
+                .gap_x(px(18.))
+                .gap_y(px(6.))
+                .children(self.layers.iter().map(|layer| {
+                    row().gap(px(7.)).child(dot(layer.color)).child(
+                        div()
+                            .text_color(rgb(INK))
+                            .max_w(px(150.))
+                            .truncate()
+                            .text_size(px(12.))
+                            .child(layer.name.to_owned()),
+                    )
+                }));
         column()
             .w_full()
             .flex_none()
-            .px(px(24.))
-            .pt(px(21.))
             .child(
                 row()
                     .justify_between()
@@ -244,36 +259,26 @@ impl Render for Chart {
                         header.child(self.controls(cx))
                     }),
             )
-            .when(variance > 0., |view| {
-                view.child(label().mt(px(3.)).child(range_text(data)))
-            })
+            .child(
+                row()
+                    .mt(px(5.))
+                    .flex_wrap()
+                    .justify_between()
+                    .gap(px(8.))
+                    .when(variance > 0., |line| {
+                        line.child(label().child(range_text(data)))
+                    })
+                    .child(legend),
+            )
             .child(
                 div()
                     .id("forecast-plot")
                     .test_support()
                     .w_full()
-                    .h(px(250.))
-                    .mt(px(21.))
+                    .h(px(255.))
+                    .mt(px(24.))
+                    .mb(px(25.))
                     .child(self.plot()),
-            )
-            .child(
-                row()
-                    .justify_center()
-                    .flex_wrap()
-                    .gap_x(px(22.))
-                    .gap_y(px(6.))
-                    .pt(px(10.))
-                    .pb(px(18.))
-                    .children(self.layers.iter().map(|layer| {
-                        row().gap(px(7.)).child(dot(layer.color)).child(
-                            div()
-                                .text_color(rgb(crate::design::MUTED))
-                                .max_w(px(150.))
-                                .truncate()
-                                .text_size(px(12.))
-                                .child(layer.name.to_owned()),
-                        )
-                    })),
             )
     }
 }
@@ -332,9 +337,9 @@ fn layers(data: &Projection, mode: Mode) -> Rc<[Layer]> {
         ],
         Mode::Range => {
             return [
-                ("Lower", 0x7771cb, 0xeef1fc, &data.lower),
-                ("Baseline", ACCENT, 0x99dbce, base),
-                ("Higher", 0x3986ce, 0xc7e6fc, &data.higher),
+                ("Lower", 0x707070, 0xf3f4f6, &data.lower),
+                ("Baseline", ACCENT, 0xa2c6ff, base),
+                ("Higher", account_color(0), 0xdae9ff, &data.higher),
             ]
             .into_iter()
             .map(|(name, color, fill, series)| {

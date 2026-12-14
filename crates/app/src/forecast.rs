@@ -127,21 +127,30 @@ fn button(id: impl Into<ElementId>) -> Stateful<Div> {
 }
 
 fn switch() -> Div {
-    row().flex_none().p(px(3.)).bg(rgb(crate::design::PALE))
+    row()
+        .flex_none()
+        .gap(px(1.))
+        .bg(rgb(LINE))
+        .border_1()
+        .border_color(rgb(LINE))
 }
 
 fn choice(id: &'static str, text: &'static str, active: bool) -> Stateful<Div> {
     button(id)
         .aria_label(text)
         .aria_selected(active)
-        .px(px(12.))
-        .h(px(27.))
+        .px(px(14.))
+        .h(px(30.))
         .text_size(px(12.))
         .line_height(px(17.))
         .font_weight(FontWeight::MEDIUM)
+        .bg(rgb(PAPER))
         .text_color(rgb(MUTED))
-        .when(active, |item| item.bg(rgb(PAPER)).text_color(rgb(ACCENT)))
-        .hover(|item| item.text_color(rgb(ACCENT)))
+        .when(active, |item| item.bg(rgb(ACCENT)).text_color(rgb(PAPER)))
+        .when(!active, |item| {
+            item.hover(|style| style.bg(rgb(PALE)).text_color(rgb(ACCENT)))
+        })
+        .focus_visible(|style| style.bg(rgb(crate::design::FOCUS)).text_color(rgb(INK)))
         .child(text)
 }
 
@@ -177,23 +186,32 @@ impl Forecast {
         row()
             .border_t_1()
             .border_color(rgb(LINE))
-            .mx(px(24.))
-            .py(px(17.))
-            .justify_between()
-            .children([
-                metric(opening, amount_text(totals.opening), INK),
-                metric("Contributions", amount_text(totals.deposits), INK),
-                metric(
-                    "Interest",
-                    amount_text(totals.interest),
-                    if totals.interest < 0. { LOSS } else { ACCENT },
-                ),
-                metric(
-                    rate_label(data),
-                    data.rate.map_or_else(|| "N/A".into(), percent),
-                    INK,
-                ),
-            ])
+            .border_b_1()
+            .py(px(20.))
+            .gap(px(24.))
+            .children(
+                [
+                    metric(opening, amount_text(totals.opening), INK),
+                    metric("Contributions", amount_text(totals.deposits), INK),
+                    metric(
+                        "Interest",
+                        amount_text(totals.interest),
+                        if totals.interest < 0. { LOSS } else { ACCENT },
+                    ),
+                    metric(
+                        rate_label(data),
+                        data.rate.map_or_else(|| "N/A".into(), percent),
+                        INK,
+                    ),
+                ]
+                .into_iter()
+                .enumerate()
+                .map(|(index, item)| {
+                    item.flex_1().when(index > 0, |cell| {
+                        cell.border_l_1().border_color(rgb(LINE)).pl(px(24.))
+                    })
+                }),
+            )
     }
 
     fn breakdown(&self) -> Div {
@@ -201,14 +219,12 @@ impl Forecast {
         let total = data.baseline.closing();
         let cell = || div().flex_1().min_w_0().text_right().truncate();
         let name = || row().w(gpui_kit::relative(0.32)).min_w_0().gap(px(9.));
-        panel()
-            .px(px(24.))
-            .pt(px(19.))
-            .pb(px(7.))
+        column()
+            .flex_none()
             .child(title().child("Account breakdown"))
             .child(
                 row()
-                    .pt(px(15.))
+                    .pt(px(16.))
                     .pb(px(9.))
                     .text_color(rgb(MUTED))
                     .text_size(px(12.))
@@ -246,12 +262,27 @@ impl Forecast {
                     )
                     .child(cell().child(amount_text(holding.balances[0])))
                     .child(cell().child(percent(holding.rate)))
-                    .child(cell().child(
-                        share.map_or_else(
-                            || "—".into(),
-                            |fraction| format!("{:.1}%", fraction * 100.),
-                        ),
-                    ))
+                    .child(
+                        row()
+                            .flex_1()
+                            .min_w_0()
+                            .justify_end()
+                            .gap(px(10.))
+                            .when_some(share, |cell, fraction| {
+                                cell.child(
+                                    div().w(px(58.)).h(px(5.)).bg(rgb(PALE)).child(
+                                        div()
+                                            .h_full()
+                                            .w(gpui_kit::relative(fraction as f32))
+                                            .bg(rgb(holding.color())),
+                                    ),
+                                )
+                            })
+                            .child(div().w(px(46.)).text_right().child(share.map_or_else(
+                                || "—".into(),
+                                |fraction| format!("{:.1}%", fraction * 100.),
+                            ))),
+                    )
                     .child(
                         cell()
                             .font_weight(FontWeight::SEMIBOLD)
@@ -287,9 +318,9 @@ fn metric(name: impl IntoElement, amount: String, color: u32) -> Div {
         .child(label().truncate().child(name))
         .child(
             div()
-                .text_size(px(19.))
-                .line_height(px(24.))
-                .font_weight(FontWeight::SEMIBOLD)
+                .text_size(px(22.))
+                .line_height(px(28.))
+                .font_weight(FontWeight::MEDIUM)
                 .text_color(rgb(color))
                 .truncate()
                 .child(amount),
@@ -305,7 +336,7 @@ impl Render for Forecast {
             .tab_group()
             .w_full()
             .flex_none()
-            .gap(px(18.))
+            .gap(px(28.))
             .text_size(px(13.))
             .line_height(px(19.))
             .font_features(FontFeatures(Arc::new(vec![("tnum".into(), 1)])))
@@ -322,9 +353,14 @@ impl Render for Forecast {
                             )),
                     );
                 }
-                view.child(panel().child(self.chart.clone()).child(self.summary()))
-                    .when(data.portfolio, |view| view.child(self.breakdown()))
-                    .child(self.results.render(data, cx))
+                view.child(
+                    column()
+                        .flex_none()
+                        .child(self.chart.clone())
+                        .child(self.summary()),
+                )
+                .when(data.portfolio, |view| view.child(self.breakdown()))
+                .child(self.results.render(data, cx))
             })
     }
 }

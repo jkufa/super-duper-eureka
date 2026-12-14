@@ -21,8 +21,7 @@ impl Planner {
         col()
             .gap(px(18.))
             .child(
-                row()
-                    .justify_between()
+                page_header()
                     .child(title().child("Fidelity connection"))
                     .child(back),
             )
