@@ -6,7 +6,7 @@ mod error;
 pub mod raw;
 mod rule;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 pub use account::{Account, AccountId, AccountKind};
 pub use error::{ScenarioError, Subject};
@@ -18,7 +18,7 @@ pub use rule::{
 use crate::date::CalendarDate;
 use raw::ScenarioFile;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Compounding {
     Monthly,

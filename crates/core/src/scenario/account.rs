@@ -30,7 +30,7 @@ impl Serialize for AccountId {
 }
 
 /// A label with no effect on the maths.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum AccountKind {
     Pretax,
