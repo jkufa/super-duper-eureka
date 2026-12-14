@@ -1,4 +1,4 @@
-use crate::design::{ACCENT, CANVAS, INK, LINE, MUTED, PAPER, WARN};
+use crate::design::{ACCENT, INK, LINE, MUTED, PAPER, SELECTED, WARN};
 mod fidelity;
 mod portfolio;
 
@@ -8,7 +8,7 @@ use crate::{
     planner::{Change, Overlay, Planner},
 };
 use gpui_kit::component::{
-    Disableable, FocusTrapElement, IconName, Sizable,
+    Disableable, FocusTrapElement, Icon, IconName, Sizable,
     button::{Button, ButtonCustomVariant, ButtonVariants},
     scroll::ScrollableElement,
 };
@@ -16,6 +16,9 @@ use gpui_kit::{
     App, Context, Div, ElementId, FontWeight, SharedString, TestSupportExt, Window, div,
     prelude::*, px, rgb, rgba,
 };
+
+const GUTTER: f32 = 32.;
+const HEADER_HEIGHT: f32 = 72.;
 
 fn row() -> Div {
     div().flex().items_center().gap(px(10.))
@@ -46,8 +49,8 @@ fn card() -> Div {
 }
 fn title() -> Div {
     div()
-        .text_size(px(26.))
-        .line_height(px(33.))
+        .text_size(px(20.))
+        .line_height(px(26.))
         .font_weight(FontWeight::SEMIBOLD)
 }
 fn notice(text: impl Into<SharedString>) -> Div {
@@ -69,16 +72,46 @@ fn action(id: impl Into<ElementId>, text: impl Into<SharedString>, cx: &App) -> 
         .bg(rgb(ACCENT))
         .px(px(14.))
 }
+
+fn page_header() -> Div {
+    row()
+        .justify_between()
+        .min_h(px(HEADER_HEIGHT))
+        .py(px(10.))
+        .mx(px(-GUTTER))
+        .px(px(GUTTER))
+        .border_b_1()
+        .border_color(rgb(LINE))
+}
+
 fn brand() -> Div {
     row()
-        .gap(px(3.))
-        .items_end()
-        .justify_center()
-        .w(px(32.))
-        .h(px(32.))
-        .pb(px(7.))
-        .bg(rgb(ACCENT))
-        .children([8., 13., 18.].map(|h| div().w(px(4.)).h(px(h)).bg(rgb(PAPER))))
+        .h(px(HEADER_HEIGHT))
+        .flex_none()
+        .px(px(22.))
+        .border_b_1()
+        .border_color(rgb(LINE))
+        .child(
+            Icon::default()
+                .data(br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M0 22V14L6 10V22ZM9 22V10L15 6V22ZM18 22V6L24 2V22Z"/></svg>"#)
+                .size(px(24.)),
+        )
+        .child(label().text_size(px(16.)).child("Retirement Planner"))
+}
+
+fn navigation(id: &'static str, icon: IconName, text: &'static str, selected: bool) -> Button {
+    Button::new(id)
+        .ghost()
+        .accessibility_label(text)
+        .w_full()
+        .h(px(36.))
+        .when(selected, |b| b.bg(rgb(SELECTED)))
+        .child(
+            row()
+                .w_full()
+                .child(Icon::new(icon).size(px(16.)))
+                .child(div().truncate().font_weight(FontWeight::MEDIUM).child(text)),
+        )
 }
 
 impl Planner {
@@ -87,35 +120,31 @@ impl Planner {
         col()
             .flex_none()
             .h_full()
-            .w(px(242.))
+            .w(px(248.))
             .bg(rgb(PAPER))
             .border_r_1()
             .border_color(rgb(LINE))
-            .px(px(14.))
-            .py(px(22.))
-            .gap(px(15.))
+            .gap(px(0.))
+            .child(brand())
             .child(
-                row()
-                    .px(px(5.))
-                    .child(brand())
-                    .child(label().text_size(px(16.)).child("Retirement plan")),
-            )
-            .child(
-                Button::new("portfolio")
-                    .w_full()
-                    .justify_start()
-                    .label("Portfolio")
-                    .ghost()
-                    .when(overview, |b| {
-                        b.bg(rgb(crate::design::SELECTED)).text_color(rgb(ACCENT))
-                    })
+                col().p(px(12.)).child(
+                    navigation(
+                        "portfolio",
+                        IconName::LayoutDashboard,
+                        "Portfolio",
+                        overview,
+                    )
                     .on_click(cx.listener(|this, _, _, cx| this.select(None, cx))),
+                ),
             )
             .child(
                 row()
-                    .px(px(7.))
+                    .pl(px(22.))
+                    .pr(px(14.))
+                    .pt(px(10.))
+                    .pb(px(6.))
                     .justify_between()
-                    .child(muted().font_weight(FontWeight::SEMIBOLD).child("Accounts"))
+                    .child(muted().font_weight(FontWeight::MEDIUM).child("Accounts"))
                     .child(
                         Button::new("add-account")
                             .small()
@@ -133,12 +162,14 @@ impl Planner {
                     .min_h_0()
                     .flex_1()
                     .overflow_y_scroll()
-                    .gap(px(4.))
+                    .px(px(12.))
+                    .gap(px(2.))
                     .when(self.plan.accounts.is_empty(), |list| {
-                        list.child(muted().px(px(7.)).child("No accounts yet"))
+                        list.child(muted().px(px(10.)).child("No accounts yet"))
                     })
                     .children(self.plan.accounts.iter().enumerate().map(|(i, a)| {
                         let id = a.id.to_owned();
+                        let balance = money(a.balance);
                         let selected =
                             self.selected.as_ref() == Some(&id) && !self.show_connections;
                         let state = if !a.included {
@@ -152,61 +183,82 @@ impl Planner {
                         };
                         Button::new(SharedString::from(format!("select-{id}")))
                             .ghost()
-                            .h(px(59.))
+                            .accessibility_label(format!("{}, {state}, {balance}", a.name))
+                            .h(px(54.))
                             .w_full()
-                            .justify_start()
-                            .when(selected, |b| b.bg(rgb(crate::design::SELECTED)))
+                            .when(selected, |b| b.bg(rgb(SELECTED)))
                             .child(
                                 row()
                                     .w_full()
+                                    .items_start()
                                     .gap(px(9.))
-                                    .child(div().flex_none().w(px(9.)).h(px(9.)).bg(rgb(
+                                    .child(div().flex_none().mt(px(6.)).size(px(8.)).bg(rgb(
                                         if a.included {
                                             account_color(i)
                                         } else {
-                                            0xb0b8c1
+                                            0xb0b0b0
                                         },
                                     )))
                                     .child(
                                         col()
-                                            .gap(px(2.))
+                                            .gap(px(1.))
                                             .flex_1()
                                             .min_w_0()
                                             .child(
-                                                label()
+                                                div()
                                                     .truncate()
-                                                    .text_color(rgb(if selected {
-                                                        ACCENT
-                                                    } else {
-                                                        INK
-                                                    }))
+                                                    .text_size(px(13.))
+                                                    .font_weight(FontWeight::MEDIUM)
                                                     .child(a.name.to_owned()),
                                             )
-                                            .child(
-                                                row()
-                                                    .justify_between()
-                                                    .child(muted().child(money(a.balance)))
-                                                    .child(muted().text_size(px(11.)).child(state)),
-                                            ),
-                                    ),
+                                            .child(muted().text_size(px(12.)).child(state)),
+                                    )
+                                    .child(div().text_size(px(13.)).child(balance)),
                             )
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.select(Some(id.to_owned()), cx)
                             }))
                     })),
             )
+            .when(self.original.is_some(), |side| {
+                side.child(
+                    col()
+                        .mx(px(16.))
+                        .mb(px(20.))
+                        .p(px(14.))
+                        .gap(px(3.))
+                        .bg(rgb(crate::design::CANVAS))
+                        .border_1()
+                        .border_color(rgb(LINE))
+                        .child(
+                            row()
+                                .gap(px(7.))
+                                .child(Icon::new(IconName::BookOpen).size(px(15.)))
+                                .child(label().child("Example plan")),
+                        )
+                        .child(muted().child("Changes won’t be saved."))
+                        .child(
+                            div().mt(px(8.)).child(
+                                Button::new("exit-example")
+                                    .small()
+                                    .label("Exit example")
+                                    .on_click(cx.listener(|this, _, _, cx| this.demo(cx))),
+                            ),
+                        ),
+                )
+            })
             .child(
                 col()
                     .border_t_1()
                     .border_color(rgb(LINE))
-                    .pt(px(15.))
+                    .p(px(20.))
                     .gap(px(10.))
                     .child(
                         row()
                             .justify_between()
                             .child(muted().child("Annual return"))
                             .child(
-                                label().child(format!(
+                                label().font_weight(FontWeight::MEDIUM).child(format!(
                                     "{:.2}%",
                                     self.plan.interest.annual_rate * 100.
                                 )),
@@ -216,34 +268,39 @@ impl Planner {
                         row()
                             .justify_between()
                             .child(muted().child("End date"))
-                            .child(label().child(self.plan.end_date.to_owned())),
+                            .child(
+                                label()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .child(self.plan.end_date.to_owned()),
+                            ),
                     )
                     .child(
-                        Button::new("assumptions")
-                            .label("Edit assumptions")
-                            .w_full()
-                            .on_click(
-                                cx.listener(|this, _, w, cx| this.edit(Edit::Assumptions, w, cx)),
-                            ),
-                    ),
+                        div().mt(px(6.)).child(
+                            Button::new("assumptions")
+                                .icon(IconName::Settings2)
+                                .label("Edit assumptions")
+                                .w_full()
+                                .on_click(cx.listener(|this, _, w, cx| {
+                                    this.edit(Edit::Assumptions, w, cx)
+                                })),
+                        ),
+                    )
+                    .when(self.original.is_none(), |side| {
+                        side.child(
+                            navigation(
+                                "fidelity",
+                                IconName::Building2,
+                                if self.connections.warning.is_some() {
+                                    "Fidelity · Needs attention"
+                                } else {
+                                    "Fidelity connection"
+                                },
+                                self.show_connections,
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| this.browse(cx))),
+                        )
+                    }),
             )
-            .when(self.original.is_none(), |side| {
-                side.child(
-                    Button::new("fidelity")
-                        .w_full()
-                        .ghost()
-                        .justify_start()
-                        .label(if self.connections.warning.is_some() {
-                            "Fidelity · Needs attention"
-                        } else {
-                            "Fidelity connection"
-                        })
-                        .when(self.show_connections, |b| {
-                            b.bg(rgb(crate::design::SELECTED)).text_color(rgb(ACCENT))
-                        })
-                        .on_click(cx.listener(|this, _, _, cx| this.browse(cx))),
-                )
-            })
     }
 
     fn confirmation(
@@ -290,27 +347,9 @@ impl Planner {
     fn content(&self, cx: &Context<Self>) -> Div {
         col()
             .w_full()
-            .px(px(28.))
-            .py(px(24.))
+            .px(px(GUTTER))
+            .pb(px(32.))
             .gap(px(18.))
-            .when(self.original.is_some(), |page| {
-                page.child(
-                    row()
-                        .justify_between()
-                        .p(px(12.))
-                        .bg(rgb(crate::design::PALE))
-                        .child(
-                            label()
-                                .text_color(rgb(ACCENT))
-                                .child("Example plan · Changes won’t be saved"),
-                        )
-                        .child(
-                            Button::new("exit-example")
-                                .label("Exit example")
-                                .on_click(cx.listener(|this, _, _, cx| this.demo(cx))),
-                        ),
-                )
-            })
             .when(self.overlay.is_none(), |page| {
                 page.children(self.error.iter().map(|e| notice(e.to_owned())))
             })
@@ -332,7 +371,7 @@ impl Render for Planner {
             .relative()
             .size_full()
             .flex()
-            .bg(rgb(CANVAS))
+            .bg(rgb(PAPER))
             .text_color(rgb(INK))
             .text_size(px(14.))
             .line_height(px(20.));
@@ -371,7 +410,7 @@ impl Render for Planner {
                         .occlude()
                         .items_center()
                         .justify_center()
-                        .bg(rgba(0x11213266))
+                        .bg(rgba(0x00000055))
                         .children(
                             self.error
                                 .iter()

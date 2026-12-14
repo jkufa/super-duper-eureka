@@ -3,57 +3,51 @@ use crate::model::{Account, Rule};
 
 impl Planner {
     pub(super) fn welcome(&self, cx: &Context<Self>) -> Div {
-        let illustration = row()
-            .gap(px(6.))
-            .items_end()
-            .justify_end()
-            .h(px(126.))
-            .flex_none()
-            .children(
-                [18., 23., 28., 34., 43., 53., 65., 80., 100., 124.]
-                    .into_iter()
-                    .enumerate()
-                    .map(|(i, height)| {
-                        div().h(px(height)).w(px(14.)).bg(rgb(if i < 6 {
-                            crate::design::LINE
-                        } else {
-                            crate::design::ACCENT
-                        }))
-                    }),
-            );
-        let intro = col()
-            .gap(px(10.))
-            .flex_1()
-            .max_w(px(430.))
-            .child(
-                label()
-                    .text_color(rgb(ACCENT))
-                    .child("Your retirement forecast"),
-            )
-            .child(
-                title()
-                    .text_size(px(29.))
-                    .line_height(px(36.))
-                    .child("Start with your balances"),
-            )
-            .child(div().text_color(rgb(crate::design::MUTED)).child(concat!(
-                "See how contributions and growth could change your savings over time. ",
-                "Add accounts individually or bring them in from Fidelity."
-            )));
+        let illustration =
+            row()
+                .absolute()
+                .inset_0()
+                .gap(px(4.))
+                .items_end()
+                .children((0..48).map(|step| {
+                    let height = 12. + 298. * (step as f32 / 47.).powi(6);
+                    col()
+                        .gap(px(0.))
+                        .flex_1()
+                        .h(px(height))
+                        .bg(rgb(0xe1edff))
+                        .child(div().h(px(3.)).bg(rgb(account_color(0))))
+                        .child(div().h(gpui_kit::relative(0.25)).bg(rgb(0xb4d0ff)))
+                }));
         let connect = action("welcome-connect", "Connect Fidelity", cx)
             .on_click(cx.listener(|this, _, _, cx| this.browse(cx)));
         let manual = Button::new("welcome-manual")
+            .icon(IconName::Plus)
             .label("Add manually")
             .on_click(cx.listener(|this, _, w, cx| this.edit(Edit::Account(None), w, cx)));
         let hero = col()
-            .bg(rgb(crate::design::PALE))
-            .p(px(30.))
-            .gap(px(20.))
-            .child(row().justify_between().child(intro).child(illustration))
-            .child(row().child(connect).child(manual));
+            .relative()
+            .h(px(358.))
+            .border_b_1()
+            .border_color(rgb(LINE))
+            .child(illustration)
+            .child(
+                col()
+                    .pt(px(58.))
+                    .gap(px(14.))
+                    .max_w(px(468.))
+                    .child(
+                        title().text_size(px(36.)).line_height(px(44.))
+                            .child("Start with your balances"),
+                    )
+                    .child(muted().max_w(px(408.)).text_size(px(15.)).line_height(px(23.)).child(
+                        "See how contributions and investment growth could change your savings by retirement. Add accounts manually or import your balances from Fidelity.",
+                    ))
+                    .child(row().mt(px(12.)).child(connect).child(manual)),
+            );
         let sample = col()
             .flex_1()
-            .child(label().child("Explore an example"))
+            .child(label().text_size(px(16.)).child("Explore an example"))
             .child(muted().child(
                 "Try a 401(k), a Roth IRA and a brokerage account without saving any changes.",
             ));
@@ -61,14 +55,25 @@ impl Planner {
             .label("Open example")
             .on_click(cx.listener(|this, _, _, cx| this.demo(cx)));
         col()
-            .gap(px(24.))
-            .child(title().child("Portfolio"))
+            .gap(px(0.))
+            .child(page_header().child(title().child("Portfolio")))
             .child(hero)
-            .child(card().child(row().justify_between().child(sample).child(open)))
             .child(
-                muted().child(
-                    "Your plan stays on this Mac. Linking Fidelity is optional and read-only.",
-                ),
+                row()
+                    .py(px(30.))
+                    .border_b_1()
+                    .border_color(rgb(LINE))
+                    .child(sample)
+                    .child(open),
+            )
+            .child(
+                row()
+                    .pt(px(22.))
+                    .text_color(rgb(MUTED))
+                    .child(Icon::new(IconName::HardDrive).size(px(16.)))
+                    .child(muted().child(
+                        "Your plan stays on this Mac. Linking Fidelity is optional and read-only.",
+                    )),
             )
     }
 
@@ -78,11 +83,7 @@ impl Planner {
         let subtitle = selected.map_or_else(
             || {
                 let n = self.plan.accounts.iter().filter(|a| a.included).count();
-                format!(
-                    "{n} of {} accounts included   ·   Ends {}",
-                    self.plan.accounts.len(),
-                    self.plan.end_date
-                )
+                format!("{n} of {} accounts included", self.plan.accounts.len())
             },
             |a| {
                 format!(
@@ -103,14 +104,21 @@ impl Planner {
             },
         );
         col()
-            .gap(px(18.))
+            .gap(px(24.))
             .child(
-                row()
-                    .justify_between()
+                page_header()
                     .child(
-                        col()
+                        div()
+                            .flex()
                             .flex_1()
                             .min_w_0()
+                            .map(|group| {
+                                if selected.is_some() {
+                                    group.flex_col().gap(px(2.))
+                                } else {
+                                    group.items_center().gap(px(16.))
+                                }
+                            })
                             .child(title().truncate().child(heading))
                             .child(muted().child(subtitle)),
                     )
@@ -189,12 +197,15 @@ impl Planner {
 
     fn rules(&self, account: &Account, cx: &Context<Self>) -> Div {
         let id = account.id.to_owned();
-        card()
+        col()
             .gap(px(10.))
+            .pb(px(16.))
+            .border_b_1()
+            .border_color(rgb(LINE))
             .child(
                 row()
                     .justify_between()
-                    .child(label().child("Contributions"))
+                    .child(label().text_size(px(16.)).child("Contributions"))
                     .child(
                         Button::new("include")
                             .small()
@@ -267,9 +278,9 @@ impl Planner {
         let remove = id.to_owned();
         let toggle = id.to_owned();
         row()
-            .border_t_1()
-            .border_color(rgb(LINE))
-            .pt(px(10.))
+            .bg(rgb(crate::design::CANVAS))
+            .px(px(14.))
+            .py(px(10.))
             .child(
                 col()
                     .gap(px(1.))
@@ -282,6 +293,11 @@ impl Planner {
                 Button::new(SharedString::from(format!("toggle-{id}")))
                     .small()
                     .ghost()
+                    .icon(if rule.enabled {
+                        IconName::Pause
+                    } else {
+                        IconName::Play
+                    })
                     .label(if rule.enabled { "Pause" } else { "Resume" })
                     .on_click(cx.listener(move |this, _, _, cx| {
                         let mut plan = this.plan.clone();

@@ -244,7 +244,7 @@ impl Render for Editor {
             .occlude()
             .flex()
             .flex_col()
-            .w(px(540.).min(viewport.width - px(32.)))
+            .w(px(564.).min(viewport.width - px(32.)))
             .max_h(px(680.).min(viewport.height - px(48.)))
             .bg(rgb(crate::design::PAPER))
             .text_color(rgb(INK))
@@ -273,8 +273,8 @@ impl Render for Editor {
                     .child(
                         div()
                             .font_weight(FontWeight::SEMIBOLD)
-                            .text_size(px(19.))
-                            .line_height(px(25.))
+                            .text_size(px(21.))
+                            .line_height(px(28.))
                             .child(title),
                     )
                     .when_some(

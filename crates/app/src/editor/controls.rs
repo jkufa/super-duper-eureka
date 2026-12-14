@@ -246,9 +246,10 @@ pub(super) fn segments<T: Copy + PartialEq + 'static>(
     let buttons = div()
         .flex()
         .h(px(33.))
-        .p(px(3.))
-        .gap(px(2.))
-        .bg(rgb(crate::design::PALE))
+        .gap(px(1.))
+        .border_1()
+        .border_color(rgb(LINE))
+        .bg(rgb(LINE))
         .children(options.iter().map(|&(value, id, text)| {
             Button::new(id)
                 .label(text)
@@ -259,9 +260,14 @@ pub(super) fn segments<T: Copy + PartialEq + 'static>(
                 .min_w_0()
                 .px(px(3.))
                 .h_full()
+                .bg(rgb(crate::design::PAPER))
                 .text_color(rgb(MUTED))
                 .when(current == value, |button| {
-                    button.bg(rgb(crate::design::PAPER)).text_color(rgb(ACCENT))
+                    button
+                        .border_1()
+                        .border_color(rgb(ACCENT))
+                        .bg(rgb(crate::design::PALE))
+                        .text_color(rgb(ACCENT))
                 })
                 .on_click(cx.listener(move |editor, _, window, cx| {
                     change(editor, value, window, cx);
