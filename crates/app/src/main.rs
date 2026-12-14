@@ -1,0 +1,79 @@
+mod connections;
+mod editor;
+mod forecast;
+mod model;
+mod planner;
+#[cfg(feature = "screens")]
+mod screens;
+mod store;
+mod view;
+
+use gpui_kit::{
+    App, Bounds, KeyBinding, Menu, MenuItem, TitlebarOptions, WindowBounds, WindowOptions,
+    component::{Theme, ThemeMode},
+    prelude::*,
+    px, size,
+};
+
+use planner::Planner;
+
+gpui_kit::actions!(planner, [Quit]);
+
+fn main() -> gpui_kit::Result<()> {
+    #[cfg(feature = "screens")]
+    if std::env::args().any(|arg| arg == "--screens") {
+        return screens::run();
+    }
+    gpui_kit::application()
+        .with_assets(gpui_kit::assets::Assets)
+        .run(|cx| {
+            gpui_kit::init(cx);
+            Theme::change(ThemeMode::Light, None, cx);
+            cx.bind_keys([
+                KeyBinding::new("cmd-q", Quit, None),
+                KeyBinding::new("cmd-w", Quit, None),
+            ]);
+            cx.set_menus([Menu::new("Retirement Planner")
+                .items([MenuItem::action("Quit Retirement Planner", Quit)])]);
+            cx.on_window_closed(|cx, _| {
+                if cx.windows().is_empty() {
+                    cx.quit();
+                }
+            })
+            .detach();
+            let bounds = Bounds::centered(None, size(px(1240.), px(840.)), cx);
+            let options = WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                window_min_size: Some(size(px(1000.), px(650.))),
+                titlebar: Some(TitlebarOptions {
+                    title: Some("Retirement Planner".into()),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            };
+            let stored = store::Store::open().and_then(|store| {
+                let plan = store.read(planner::today())?;
+                Ok((store, plan))
+            });
+            gpui_kit::open_window(options, cx, move |window, cx| {
+                let planner = cx.new(|cx| Planner::start(stored, window, cx));
+                let quit = planner.downgrade();
+                cx.on_action(move |_: &Quit, cx: &mut App| {
+                    if quit.update(cx, Planner::can_quit).unwrap_or(true) {
+                        cx.quit();
+                    }
+                });
+                let close = planner.downgrade();
+                window.on_window_should_close(cx, move |_, cx| {
+                    close.update(cx, Planner::can_quit).unwrap_or(true)
+                });
+                planner
+            })
+            .detach_and_log_err(cx);
+            cx.activate(true);
+        });
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests;

@@ -1,0 +1,348 @@
+mod chart;
+mod data;
+mod results;
+
+#[cfg(test)]
+mod tests;
+
+use std::{rc::Rc, sync::Arc};
+
+use gpui_kit::{
+    App, Div, ElementId, Entity, FontFeatures, FontWeight, Role, Stateful, Window,
+    base::TestSupportExt,
+    component::{Icon, IconName, tooltip::Tooltip},
+    div,
+    prelude::*,
+    px, rgb,
+};
+use retirement_core::{date::CalendarDate, scenario::Scenario};
+
+use chart::Chart;
+use data::Projection;
+use results::Results;
+
+const INK: u32 = 0x182331;
+const MUTED: u32 = 0x657284;
+const TEAL: u32 = 0x007963;
+const LINE: u32 = 0xe3e8ee;
+const PAPER: u32 = 0xffffff;
+const PALE: u32 = 0xf5f8fa;
+const LOSS: u32 = 0xb14d37;
+const MONTHS: [&str; 12] = [
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+];
+
+pub fn account_color(index: usize) -> u32 {
+    const COLORS: [u32; 10] = [
+        0x089884, 0x4589df, 0x9386e8, 0xe5a24c, 0x42b8c5, 0xcc7394, 0x3474a2, 0x8ca851, 0x6857b1,
+        0xcb7541,
+    ];
+    COLORS[index % COLORS.len()]
+}
+
+pub fn money(amount: f64) -> String {
+    grouped(amount, 0)
+}
+
+fn grouped(amount: f64, precision: usize) -> String {
+    if !amount.is_finite() {
+        return "—".into();
+    }
+    let digits = format!("{:.precision$}", amount.abs());
+    let whole = digits.find('.').unwrap_or(digits.len());
+    let negative = amount < 0. && digits.bytes().any(|byte| byte > b'0');
+    let mut text = String::from(if negative { "-$" } else { "$" });
+    for (i, ch) in digits.chars().enumerate() {
+        if i > 0 && i < whole && (whole - i).is_multiple_of(3) {
+            text.push(',');
+        }
+        text.push(ch);
+    }
+    text
+}
+
+fn amount_text(value: f64) -> String {
+    if value.abs() >= 1e12 {
+        format!("${value:.3e}")
+    } else {
+        money(value)
+    }
+}
+
+fn percent(rate: f64) -> String {
+    let value = 100. * rate;
+    if !value.is_finite() {
+        return format!("{rate:.2e}×");
+    }
+    if value.abs() > 999_999. {
+        return format!("{value:.2e}%");
+    }
+    if value.abs() < 0.005 {
+        return "0.00%".into();
+    }
+    format!("{value:.2}%")
+}
+
+fn date_text(date: CalendarDate) -> String {
+    format!(
+        "{} {}, {}",
+        MONTHS[date.month() as usize - 1],
+        date.day(),
+        date.year()
+    )
+}
+
+fn row() -> Div {
+    div().flex().items_center()
+}
+
+fn column() -> Div {
+    div().flex().flex_col()
+}
+
+fn label() -> Div {
+    div()
+        .text_size(px(12.))
+        .line_height(px(18.))
+        .text_color(rgb(MUTED))
+}
+
+fn title() -> Div {
+    div()
+        .text_size(px(16.))
+        .line_height(px(22.))
+        .font_weight(FontWeight::SEMIBOLD)
+}
+
+fn panel() -> Div {
+    column()
+        .w_full()
+        .flex_none()
+        .rounded(px(12.))
+        .bg(rgb(PAPER))
+        .border_1()
+        .border_color(rgb(LINE))
+}
+
+fn dot(color: u32) -> Div {
+    div().flex_none().size(px(9.)).rounded_full().bg(rgb(color))
+}
+
+fn button(id: impl Into<ElementId>) -> Stateful<Div> {
+    row()
+        .id(id)
+        .role(Role::Button)
+        .cursor_pointer()
+        .tab_index(0)
+        .focus_visible(|style| style.bg(rgb(0xd4f0e9)))
+}
+
+fn switch() -> Div {
+    row()
+        .flex_none()
+        .p(px(3.))
+        .rounded(px(8.))
+        .bg(rgb(0xeff2f5))
+}
+
+fn choice(id: &'static str, text: &'static str, active: bool) -> Stateful<Div> {
+    button(id)
+        .aria_label(text)
+        .aria_selected(active)
+        .rounded(px(6.))
+        .px(px(12.))
+        .h(px(27.))
+        .text_size(px(12.))
+        .line_height(px(17.))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(rgb(MUTED))
+        .when(active, |item| {
+            item.bg(rgb(PAPER)).text_color(rgb(TEAL)).shadow_sm()
+        })
+        .hover(|item| item.text_color(rgb(TEAL)))
+        .child(text)
+}
+
+pub struct Forecast {
+    projection: Rc<Projection>,
+    chart: Entity<Chart>,
+    results: Results,
+}
+
+impl Forecast {
+    pub fn build(
+        scenario: Rc<Scenario>,
+        account_id: Option<&str>,
+        cx: &mut App,
+    ) -> Result<Entity<Self>, String> {
+        let projection = Rc::new(Projection::new(scenario, account_id)?);
+        Ok(cx.new(|cx| Self {
+            chart: cx.new(|_| Chart::new(Rc::clone(&projection))),
+            projection,
+            results: Results::default(),
+        }))
+    }
+
+    fn summary(&self) -> Div {
+        let data = &self.projection;
+        let totals = data.baseline.period(0..data.baseline.months.len());
+        let estimated = data.accounts.iter().any(|account| data.estimated(account));
+        let opening = if estimated {
+            "Est. starting balance"
+        } else {
+            "Starting balance"
+        };
+        row()
+            .border_t_1()
+            .border_color(rgb(LINE))
+            .mx(px(24.))
+            .py(px(17.))
+            .justify_between()
+            .children([
+                metric(opening, amount_text(totals.opening), INK),
+                metric("Contributions", amount_text(totals.deposits), INK),
+                metric(
+                    "Interest",
+                    amount_text(totals.interest),
+                    if totals.interest < 0. { LOSS } else { TEAL },
+                ),
+                metric(
+                    rate_label(data),
+                    data.rate.map_or_else(|| "N/A".into(), percent),
+                    INK,
+                ),
+            ])
+    }
+
+    fn breakdown(&self) -> Div {
+        let data = &self.projection;
+        let total = data.baseline.closing();
+        let cell = || div().flex_1().min_w_0().text_right().truncate();
+        let name = || row().w(gpui_kit::relative(0.32)).min_w_0().gap(px(9.));
+        panel()
+            .px(px(24.))
+            .pt(px(19.))
+            .pb(px(7.))
+            .child(title().child("Account breakdown"))
+            .child(
+                row()
+                    .pt(px(15.))
+                    .pb(px(9.))
+                    .text_color(rgb(MUTED))
+                    .text_size(px(12.))
+                    .child(name().child("Account"))
+                    .child(cell().child("Starting balance"))
+                    .child(cell().child("Annual return"))
+                    .child(cell().child("Final share"))
+                    .child(cell().child("Projected")),
+            )
+            .children(data.accounts.iter().map(|holding| {
+                let account = data.account(holding);
+                let closing = holding.balances[data.baseline.months.len()];
+                let share = (total > 0.).then(|| closing / total);
+                row()
+                    .border_t_1()
+                    .border_color(rgb(LINE))
+                    .py(px(12.))
+                    .child(
+                        name().child(dot(holding.color())).child(
+                            column()
+                                .min_w_0()
+                                .child(
+                                    div()
+                                        .truncate()
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .child(account.name().to_owned()),
+                                )
+                                .when(data.estimated(holding), |col| {
+                                    col.child(label().truncate().child(format!(
+                                        "Estimated from {}",
+                                        date_text(account.balance_as_of())
+                                    )))
+                                }),
+                        ),
+                    )
+                    .child(cell().child(amount_text(holding.balances[0])))
+                    .child(cell().child(percent(holding.rate)))
+                    .child(cell().child(
+                        share.map_or_else(
+                            || "—".into(),
+                            |fraction| format!("{:.1}%", fraction * 100.),
+                        ),
+                    ))
+                    .child(
+                        cell()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(amount_text(closing)),
+                    )
+            }))
+    }
+}
+
+fn rate_label(data: &Projection) -> Div {
+    if !data.portfolio {
+        return row().child("Annual return");
+    }
+    let help = if data.rate.is_some() {
+        "The annual return that would give the same final balance if you combined these accounts and contributions."
+    } else {
+        "No money is held long enough for the return to affect the final balance."
+    };
+    row().gap(px(4.)).child("Effective rate").child(
+        row()
+            .id("forecast-effective-rate-info")
+            .role(Role::Image)
+            .aria_label(help)
+            .tooltip(move |window, cx| Tooltip::new(help).max_w(px(286.)).build(window, cx))
+            .child(Icon::new(IconName::Info).size(px(13.))),
+    )
+}
+
+fn metric(name: impl IntoElement, amount: String, color: u32) -> Div {
+    column()
+        .min_w_0()
+        .gap(px(3.))
+        .child(label().truncate().child(name))
+        .child(
+            div()
+                .text_size(px(19.))
+                .line_height(px(24.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(rgb(color))
+                .truncate()
+                .child(amount),
+        )
+}
+
+impl Render for Forecast {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let data = &self.projection;
+        column()
+            .id("forecast")
+            .test_support()
+            .tab_group()
+            .w_full()
+            .flex_none()
+            .gap(px(18.))
+            .text_size(px(13.))
+            .line_height(px(19.))
+            .font_features(FontFeatures(Arc::new(vec![("tnum".into(), 1)])))
+            .text_color(rgb(INK))
+            .map(|view| {
+                if data.accounts.is_empty() {
+                    return view.child(
+                        panel()
+                            .p(px(24.))
+                            .gap(px(6.))
+                            .child(title().child("No accounts in this forecast"))
+                            .child(label().child(
+                                "Include an account in the portfolio to see its projected balance.",
+                            )),
+                    );
+                }
+                view.child(panel().child(self.chart.clone()).child(self.summary()))
+                    .when(data.portfolio, |view| view.child(self.breakdown()))
+                    .child(self.results.render(data, cx))
+            })
+    }
+}

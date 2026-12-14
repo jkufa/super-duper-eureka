@@ -1,0 +1,484 @@
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use gpui_kit as gpui;
+use gpui_kit::component::Root;
+use gpui_kit::prelude::*;
+use gpui_kit::test::{ElementSnapshot, TestWindowExt};
+use gpui_kit::{Context, Entity, TestAppContext, VisualTestContext, Window, div, px, size};
+use retirement_core::date::CalendarDate;
+use retirement_core::scenario::{
+    AccountKind, Compounding, ContributionType, GrowthCadence, GrowthKind, Placement, SalaryBasis,
+};
+
+use super::{Edit, Editor, EditorEvent};
+use crate::model::{Growth, Link, Plan, Timing};
+
+fn today() -> CalendarDate {
+    CalendarDate::new(2026, 12, 13).unwrap()
+}
+
+struct Host(Entity<Editor>);
+
+impl Render for Host {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .flex()
+            .size_full()
+            .items_center()
+            .justify_center()
+            .child(self.0.clone())
+    }
+}
+
+struct WindowTest<'a> {
+    cx: &'a mut VisualTestContext,
+    events: Rc<RefCell<Vec<Option<Plan>>>>,
+}
+
+impl<'a> WindowTest<'a> {
+    fn open(cx: &'a mut TestAppContext, edit: Edit, plan: &Plan) -> Self {
+        cx.update(|cx| {
+            gpui::init(cx);
+            cx.set_reduce_motion(true);
+        });
+        let events = Rc::new(RefCell::new(vec![]));
+        let received = Rc::clone(&events);
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let editor = cx.new(|cx| Editor::new(edit, plan, today(), window, cx));
+            cx.subscribe(&editor, move |_, _, event, _| {
+                received.borrow_mut().push(match event {
+                    EditorEvent::Save(plan) => Some(plan.as_ref().clone()),
+                    EditorEvent::Cancel => None,
+                });
+            })
+            .detach();
+            let host = cx.new(|_| Host(editor));
+            Root::new(host, window, cx)
+        });
+        cx.simulate_resize(size(px(1100.), px(840.)));
+        cx.update(TestWindowExt::render_frame);
+        Self { cx, events }
+    }
+
+    fn find(&mut self, id: &'static str) -> ElementSnapshot {
+        self.cx.update(|window, cx| {
+            window.render_frame(cx);
+            window.find(id)
+        })
+    }
+
+    fn click(&mut self, id: &'static str) {
+        self.cx.update(|window, cx| window.click(id, cx));
+    }
+
+    fn press(&mut self, key: &str) {
+        self.cx.update(|window, cx| window.press(key, cx));
+    }
+
+    fn fill(&mut self, id: &'static str, value: &str) {
+        self.click(id);
+        self.press("cmd-a");
+        self.press("backspace");
+        self.cx.update(|window, cx| window.input(value, cx));
+    }
+
+    fn saved(&mut self) -> Plan {
+        self.cx.update(|window, cx| {
+            window.render_frame(cx);
+            if let Some(error) = window.try_find("editor-error") {
+                panic!("unexpected validation failure: {:?}", error.label());
+            }
+        });
+        let mut events = self.events.borrow_mut();
+        assert_eq!(events.len(), 1, "expected one save event");
+        events.pop().unwrap().unwrap()
+    }
+}
+
+#[gpui_kit::test]
+fn assumptions_convert_percentages_and_pin_years_to_january(cx: &mut TestAppContext) {
+    let mut plan = Plan::example(today());
+    plan.salary.annual_raise_rate = 0.035;
+    let mut editor = WindowTest::open(cx, Edit::Assumptions, &plan);
+    assert_eq!(editor.find("plan-years").value(), Some("30"));
+    assert_eq!(editor.find("plan-raise").value(), Some("3.5"));
+    editor.fill("plan-years", "7");
+    editor.fill("plan-rate", "7.1");
+    editor.fill("plan-variance", "0.75");
+    editor.click("compound-daily");
+    editor.fill("plan-salary", "100,000.20");
+    editor.press("enter");
+    plan.end_date = "2033-01-01".into();
+    plan.interest.annual_rate = 0.071;
+    plan.interest.variance = 0.0075;
+    plan.interest.compounding = Compounding::Daily;
+    plan.salary.annual_base = 100_000.20;
+    assert_eq!(editor.saved(), plan);
+}
+
+#[gpui_kit::test]
+fn new_manual_account_rejects_bad_fields_and_keeps_previous_edits(cx: &mut TestAppContext) {
+    let mut editor = WindowTest::open(cx, Edit::Account(None), &Plan::empty(today()));
+    editor.press("enter");
+    assert!(editor.find("editor-error").visible());
+    editor.fill("account-name", "My Roth");
+    editor.click("account-roth");
+    editor.fill("account-as-of", "2026-12-14");
+    editor.click("editor-save");
+    assert!(
+        editor
+            .find("editor-error")
+            .label()
+            .unwrap()
+            .contains("2026-12-13")
+    );
+    editor.fill("account-as-of", "2026-12-12");
+    editor.fill("account-balance", "3,02");
+    editor.press("enter");
+    assert!(
+        editor
+            .find("editor-error")
+            .label()
+            .unwrap()
+            .contains("Balance")
+    );
+    editor.fill("account-balance", "$3,002.55");
+    editor.fill("account-rate", "5.5%");
+    editor.click("account-included");
+    editor.click("editor-save");
+    let plan = editor.saved();
+    let [account] = &plan.accounts[..] else {
+        panic!("expected one account")
+    };
+    assert!(!account.id.is_empty());
+    assert_eq!(account.name, "My Roth");
+    assert_eq!(account.kind, AccountKind::Roth);
+    assert_eq!(account.balance, 3002.55);
+    assert_eq!(account.balance_as_of, "2026-12-12");
+    assert_eq!(account.annual_rate, Some(0.055));
+    assert!(!account.included);
+    assert!(account.link.is_none());
+}
+
+#[gpui_kit::test]
+fn linked_account_preserves_balance_date_link_and_rules(cx: &mut TestAppContext) {
+    let mut plan = Plan::example(today());
+    let account = &mut plan.accounts[1];
+    account.link = Some(Link {
+        fingerprint: None,
+        remote_id: "remote".into(),
+        received_at: "2026-12-13T01:00:00Z".into(),
+    });
+    account.annual_rate = Some(0.08);
+    let edit = Edit::Account(Some(account.id.clone()));
+    let mut editor = WindowTest::open(cx, edit, &plan);
+    editor.fill("account-name", "New name");
+    editor.fill("account-balance", "456");
+    editor.fill("account-as-of", "2021-01-01");
+    assert_eq!(editor.find("account-balance").value(), Some("22100"));
+    assert_eq!(editor.find("account-as-of").value(), Some("2026-12-13"));
+    editor.fill("account-rate", "");
+    editor.click("editor-save");
+    plan.accounts[1].name = "New name".into();
+    plan.accounts[1].annual_rate = None;
+    assert_eq!(editor.saved(), plan);
+}
+
+#[gpui_kit::test]
+fn new_rule_keeps_salary_and_growth_percentages_in_percent_units(cx: &mut TestAppContext) {
+    let plan = Plan::example(today());
+    let mut editor = WindowTest::open(
+        cx,
+        Edit::Rule {
+            account_id: plan.accounts[0].id.clone(),
+            rule_id: None,
+        },
+        &plan,
+    );
+    editor.fill("rule-name", "Deferral");
+    editor.click("rule-salary");
+    editor.fill("rule-share", "8");
+    editor.click("rule-enabled");
+    editor.click("growth-percent");
+    assert!(
+        editor.find("rule-increase").bounds().bottom() < editor.find("editor-save").bounds().top()
+    );
+    editor.fill("rule-increase", "2.5");
+    editor.click("increase-monthly");
+    editor.click("editor-save");
+    let saved = editor.saved();
+    let [old, new] = &saved.accounts[0].contributions[..] else {
+        panic!("expected two rules")
+    };
+    assert_eq!(old, &plan.accounts[0].contributions[0]);
+    assert_ne!(new.id, old.id);
+    assert_eq!(new.name, "Deferral");
+    assert!(!new.enabled);
+    assert_eq!(new.contribution_type, ContributionType::SalaryPercent);
+    assert_eq!(new.salary_basis, Some(SalaryBasis::PerContribution));
+    assert_eq!(new.amount, 8.);
+    assert_eq!(
+        new.growth,
+        Some(Growth {
+            kind: GrowthKind::Percent,
+            amount: 2.5,
+            cadence: GrowthCadence::Monthly
+        })
+    );
+    assert_eq!(
+        new.timing,
+        Timing::Monthly {
+            day: None,
+            placement: Some(Placement::End)
+        }
+    );
+    assert_eq!(new.start_date.as_deref(), Some("2026-12-13"));
+}
+
+#[gpui_kit::test]
+fn escape_cancels_without_saving(cx: &mut TestAppContext) {
+    let mut editor = WindowTest::open(cx, Edit::Account(None), &Plan::empty(today()));
+    editor.fill("account-name", "A new account");
+    editor.press("escape");
+    assert_eq!(editor.events.borrow().as_slice(), &[None]);
+}
+
+fn edit_first_rule(plan: &Plan) -> Edit {
+    Edit::Rule {
+        account_id: plan.accounts[0].id.clone(),
+        rule_id: Some(plan.accounts[0].contributions[0].id.clone()),
+    }
+}
+
+#[gpui_kit::test]
+fn changing_a_salary_rule_to_once_removes_recurring_fields(cx: &mut TestAppContext) {
+    let mut plan = Plan::example(today());
+    let rule = &mut plan.accounts[0].contributions[0];
+    rule.contribution_type = ContributionType::SalaryPercent;
+    rule.amount = 5.;
+    rule.salary_basis = Some(SalaryBasis::PerContribution);
+    rule.start_date = Some(today().to_string());
+    rule.end_date = Some("2030-10-04".into());
+    rule.growth = Some(Growth {
+        kind: GrowthKind::Flat,
+        amount: 1.,
+        cadence: GrowthCadence::Annual,
+    });
+    let mut editor = WindowTest::open(cx, edit_first_rule(&plan), &plan);
+    editor.click("rule-once");
+    assert_eq!(editor.find("salary-basis").value(), Some("Annual salary"));
+    editor.fill("rule-on", "2027-02-29");
+    editor.press("enter");
+    assert!(
+        editor
+            .find("editor-error")
+            .label()
+            .unwrap()
+            .contains("deposit date")
+    );
+    editor.fill("rule-on", "2028-02-29");
+    editor.press("enter");
+    let rule = &mut plan.accounts[0].contributions[0];
+    rule.timing = Timing::OneTime {
+        on: "2028-02-29".into(),
+    };
+    rule.salary_basis = Some(SalaryBasis::Annual);
+    rule.start_date = None;
+    rule.end_date = None;
+    rule.growth = None;
+    assert_eq!(editor.saved(), plan);
+}
+
+#[gpui_kit::test]
+fn annual_deposits_validate_the_month_and_allow_a_single_day_range(cx: &mut TestAppContext) {
+    let mut plan = Plan::example(today());
+    let rule = &mut plan.accounts[0].contributions[0];
+    rule.timing = Timing::Annual {
+        month: 2,
+        day: Some(28),
+        placement: None,
+    };
+    let mut editor = WindowTest::open(cx, edit_first_rule(&plan), &plan);
+    assert_eq!(editor.find("rule-month").value(), Some("February"));
+    editor.fill("rule-day", "30");
+    editor.press("enter");
+    assert!(
+        editor
+            .find("editor-error")
+            .label()
+            .unwrap()
+            .contains("February 29")
+    );
+    editor.fill("rule-day", "29");
+    editor.click("growth-flat");
+    editor.fill("rule-increase", "100");
+    editor.click("editor-save");
+    assert!(
+        editor
+            .find("editor-error")
+            .label()
+            .unwrap()
+            .contains("start date")
+    );
+    editor.fill("rule-start", "2028-02-29");
+    editor.fill("rule-end", "2028-02-28");
+    editor.press("enter");
+    assert!(
+        editor
+            .find("editor-error")
+            .label()
+            .unwrap()
+            .contains("before")
+    );
+    editor.fill("rule-end", "2028-02-29");
+    editor.press("enter");
+    let rule = &mut plan.accounts[0].contributions[0];
+    rule.timing = Timing::Annual {
+        month: 2,
+        day: Some(29),
+        placement: None,
+    };
+    rule.growth = Some(Growth {
+        kind: GrowthKind::Flat,
+        amount: 100.,
+        cadence: GrowthCadence::Annual,
+    });
+    rule.start_date = Some("2028-02-29".into());
+    rule.end_date = rule.start_date.clone();
+    assert_eq!(editor.saved(), plan);
+}
+
+#[gpui_kit::test]
+fn tab_and_shift_tab_reach_buttons_without_implicitly_submitting(cx: &mut TestAppContext) {
+    let plan = Plan::example(today());
+    let mut editor = WindowTest::open(cx, Edit::Account(Some(plan.accounts[0].id.clone())), &plan);
+    editor.press("tab");
+    assert_eq!(editor.find("account-pretax").focused(), Some(true));
+    editor.press("tab");
+    assert_eq!(editor.find("account-roth").focused(), Some(true));
+    editor.press("enter");
+    assert!(editor.events.borrow().is_empty());
+    editor.press("shift-tab");
+    assert_eq!(editor.find("account-pretax").focused(), Some(true));
+    editor.press("escape");
+    assert_eq!(editor.events.borrow().as_slice(), &[None]);
+}
+
+#[gpui_kit::test]
+fn short_window_scrolls_to_growth_and_keeps_save_visible(cx: &mut TestAppContext) {
+    let plan = Plan::example(today());
+    let mut editor = WindowTest::open(cx, edit_first_rule(&plan), &plan);
+    editor.cx.simulate_resize(size(px(1000.), px(480.)));
+    editor.cx.update(TestWindowExt::render_frame);
+    for _ in 0..20 {
+        if editor.find("growth-percent").focused() == Some(true) {
+            break;
+        }
+        editor.press("tab");
+    }
+    assert_eq!(editor.find("growth-percent").focused(), Some(true));
+    editor.press("space");
+    let growth = editor.find("rule-increase");
+    let save = editor.find("editor-save");
+    assert!(growth.visible());
+    assert!(growth.bounds().bottom() < save.bounds().top());
+    assert!(save.bounds().bottom() <= px(480.));
+    editor.press("escape");
+    assert_eq!(editor.events.borrow().as_slice(), &[None]);
+}
+
+#[gpui_kit::test]
+fn preserve_the_original_end_date_and_warn_about_account_overrides(cx: &mut TestAppContext) {
+    let mut plan = Plan::example(today());
+    plan.end_date = "2040-07-14".into();
+    plan.accounts[1].annual_rate = Some(-0.95);
+    let mut editor = WindowTest::open(cx, Edit::Assumptions, &plan);
+    assert_eq!(editor.find("plan-end").value(), Some("2040-07-14"));
+    editor.fill("plan-variance", "5");
+    editor.press("enter");
+    assert!(
+        editor
+            .find("editor-error")
+            .label()
+            .unwrap()
+            .contains("Roth IRA")
+    );
+    editor.fill("plan-variance", "2");
+    editor.press("enter");
+    assert_eq!(editor.saved(), plan);
+}
+
+#[gpui_kit::test]
+fn selecting_salary_basis_and_month_uses_the_confirmed_values(cx: &mut TestAppContext) {
+    let mut plan = Plan::example(today());
+    let mut editor = WindowTest::open(cx, edit_first_rule(&plan), &plan);
+    editor.click("rule-salary");
+    editor.fill("rule-share", "4.25");
+    editor.click("salary-basis");
+    editor.press("up");
+    editor.press("enter");
+    assert_eq!(editor.find("salary-basis").value(), Some("Daily pay"));
+    editor.click("rule-annual");
+    editor.click("rule-month");
+    editor.press("up");
+    editor.press("escape");
+    assert!(editor.events.borrow().is_empty());
+    assert_eq!(editor.find("rule-month").value(), Some("December"));
+    editor.click("rule-month");
+    editor.press("up");
+    editor.press("enter");
+    assert_eq!(editor.find("rule-month").value(), Some("November"));
+    editor.click("day-first");
+    editor.click("editor-save");
+    let rule = &mut plan.accounts[0].contributions[0];
+    rule.timing = Timing::Annual {
+        month: 11,
+        day: None,
+        placement: Some(Placement::Start),
+    };
+    rule.amount = 4.25;
+    rule.contribution_type = ContributionType::SalaryPercent;
+    rule.salary_basis = Some(SalaryBasis::Daily);
+    assert_eq!(editor.saved(), plan);
+}
+
+#[gpui_kit::test]
+fn changing_frequency_back_restores_the_recurring_salary_basis(cx: &mut TestAppContext) {
+    let mut plan = Plan::example(today());
+    let rule = &mut plan.accounts[0].contributions[0];
+    rule.amount = 6.;
+    rule.contribution_type = ContributionType::SalaryPercent;
+    rule.salary_basis = Some(SalaryBasis::PerContribution);
+    let mut editor = WindowTest::open(cx, edit_first_rule(&plan), &plan);
+    editor.click("rule-once");
+    editor.click("rule-monthly");
+    assert_eq!(
+        editor.find("salary-basis").value(),
+        Some("Per contribution")
+    );
+    editor.press("enter");
+    assert_eq!(editor.saved(), plan);
+}
+
+#[gpui_kit::test]
+fn switching_growth_units_preserves_separate_values(cx: &mut TestAppContext) {
+    let mut plan = Plan::example(today());
+    let rule = &mut plan.accounts[0].contributions[0];
+    rule.start_date = Some(today().to_string());
+    rule.growth = Some(Growth {
+        kind: GrowthKind::Flat,
+        amount: 100.,
+        cadence: GrowthCadence::Annual,
+    });
+    let mut editor = WindowTest::open(cx, edit_first_rule(&plan), &plan);
+    editor.click("rule-salary");
+    assert_eq!(editor.find("rule-increase").value(), Some(""));
+    editor.fill("rule-increase", "0.5");
+    editor.click("growth-percent");
+    assert_eq!(editor.find("rule-increase").value(), Some(""));
+    editor.click("growth-flat");
+    assert_eq!(editor.find("rule-increase").value(), Some("0.5"));
+    editor.click("rule-flat");
+    assert_eq!(editor.find("rule-increase").value(), Some("100"));
+}
