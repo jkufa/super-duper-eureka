@@ -879,3 +879,85 @@ For PR review agents only. Orchestration and implementation agents do not read t
 - Better: Ban `std::thread::park_timeout` beside `std::thread::sleep`. Keep runner construction in `crate::arbitrary::check`.
 - Seen before: 2026-11-28, spec 4, std and unix socket bans still miss sibling calls
 - Promoted: yes, the clock-ban guideline in AGENTS.md
+
+### 2026-12-13, spec 5, changing contribution type reinterprets the growth amount
+
+- Where: `crates/app/src/editor/rule.rs:306,379`
+- What: A single growth input retains 100 when a fixed deposit growing by $100 per year becomes a 5% salary deposit. Pressing Enter in the share field saves 100 percentage points of annual growth. A GPUI test with the example salary produced monthly deposits of $458.33 and $9,913.75 one year apart.
+- Better: Keep separate drafts for dollars, percentages and percentage points, or require a fresh value after a unit change. Test switching type followed immediately by Enter.
+- Seen before: no
+- Promoted: no
+
+### 2026-12-13, spec 5, a confirmation leaves keyboard access to the underlying plan
+
+- Where: `crates/app/src/view.rs:258,365`
+- What: Mouse occlusion leaves the background in the tab sequence. A GPUI test opened Delete on a contribution, moved focus to Pause with Shift-Tab and pressed Space. The contribution was paused and the confirmation closed.
+- Better: Move focus to Cancel, trap focus in the dialog and handle Escape. Exercise forward and backward tabbing and activation while the dialog is open.
+- Seen before: no
+- Promoted: no
+
+### 2026-12-13, spec 5, deferred balance update restores a forecast for the previous date
+
+- Where: `crates/app/src/planner.rs:134,276`
+- What: The timer starts a pending save before rolling the date forward. The completion installs its captured forecast after the date has changed. A test ending the plan on the new date saw the expiry error clear and yesterday's forecast reappear.
+- The direct completion in `crates/app/src/connections.rs:218–238` can also consume a post-midnight report before the next timer tick. Core rejects the new date as being in the future. The timer clears the error on reload and the report is no longer pending.
+- Better: Update the date before consuming pending results. Recheck the forecast date on save completion and rebuild when it has changed.
+- Seen before: no
+- Promoted: no
+
+### 2026-12-13, spec 5, contribution summaries omit the salary basis
+
+- Where: `crates/app/src/model.rs`, `Rule::description`
+- What: Monthly deposits of 5% of annual salary and 5% of monthly pay both read “5% of salary monthly”. The amounts differ by a factor of twelve.
+- Better: Show the selected pay basis independently of the deposit frequency and test the description for every basis.
+- Seen before: no
+- Promoted: no
+
+### 2026-12-13, spec 6, two brokerage logins can double a joint balance
+
+- Where: `crates/sync/src/account.rs` in `Identity` and `crates/app/src/model.rs` in `Plan::attach`
+- What: The original import checked only SnapTrade account UUIDs. Two connections can expose one joint Fidelity account under different UUIDs, so adding both rows doubled the included balance.
+- The first digest check covers attachment. When two previously unidentified links acquire the same digest during refresh, both still contribute to the total.
+- Better: Check the stable institution and account identifiers when supplied, retain a digest across launches and offer to relink the existing account. Test two distinct UUIDs for one institution account.
+- Seen before: no
+- Promoted: no
+
+### 2026-12-13, spec 6, an intraday balance can already include the scheduled deposit
+
+- Where: `crates/sync/src/account.rs` in `Client::report_in` and `crates/app/src/model.rs` in `Plan::attach` and `Plan::refresh`
+- What: The original import used the local fetch date as the opening day. With zero interest, a December 12 balance of $10,500 that already includes a $500 one-time deposit on December 12 produced a December 13 opening balance of $11,000 in the CLI.
+- Better: Record whether the balance includes deposits on that date, expose the assumption to the owner and test both choices while retaining later deposits.
+- Seen before: no
+- Promoted: no
+
+### 2026-12-13, spec 6, the portal always repairs the first disabled login
+
+- Where: `crates/sync/src/account.rs` in `Client::reconnect_id` and `crates/sync/src/portal.rs` in `url`
+- What: Connect selected the first disabled Fidelity UUID in map order. SnapTrade requires the original login for that repair. A user who lost access to that login could neither repair a different connection nor add a new login through the app.
+- Better: Let the owner choose a disabled connection or start a new connection. Test two disabled logins and a disabled connection without account rows.
+- Seen before: no
+- Promoted: no
+
+### 2026-12-13, spec 5, quitting can interrupt a plan or Keychain write
+
+- Where: `crates/app/src/planner.rs` in `Planner::commit`, `crates/app/src/connections.rs` in `Planner::request` and `crates/app/src/main.rs` in the quit actions
+- What: The window owns the save and key removal tasks. Quit and last-window close can terminate the app before a queued write runs or before the temporary plan replaces the live file. GPUI waits only for registered quit observers.
+- Better: Keep the window and pending writes alive through close and quit. Test an intentionally delayed write, an immediate quit request and reopening the plan. Surface failures while the window is available.
+- Seen before: no
+- Promoted: no
+
+### 2026-12-13, spec 6, an empty account list loses the portal's pending state
+
+- Where: `crates/app/src/connections.rs` in `finish_request` and `received`, `crates/sync/src/account.rs` in `Client::report_in`
+- What: The first automatic check can run during browser authentication or before SnapTrade publishes a new connection's accounts. An empty report then asks the user to connect again and defers the next check for six hours, even if the connection exists.
+- Better: Distinguish an active connection awaiting data from an unconnected key. Keep the browser and refresh instructions available during setup and test a slow login followed by delayed discovery.
+- Seen before: no
+- Promoted: no
+
+### 2026-12-13, spec 6, account-level authentication failure still permits a key replacement
+
+- Where: `crates/app/src/connections.rs` in `Job::Save` and `crates/sync/src/account.rs` in `Client::report_in`
+- What: The loopback test for HTTP 401 on the first balance confirms discovery can succeed and every balance can fail authentication while the report returns success. Verify and save then overwrites the previous Keychain item.
+- Better: Reject a replacement when a signed request reports an authentication failure, while retaining partial results for ordinary refreshes. Test that the previous key survives this sequence.
+- Seen before: no
+- Promoted: no

@@ -7,6 +7,7 @@ Before editing or reviewing a crate, read its local AGENTS.md if present, even w
 - [Engine](crates/core/AGENTS.md) covers validation, pure projections, arithmetic and property tests.
 - [CLI](crates/cli/AGENTS.md) covers the command contract, examples and golden files. Read it before running `just golden`.
 - [Desktop](crates/app/AGENTS.md) covers GPUI state, rendering and UI tests.
+- [Sync](crates/sync/AGENTS.md) covers brokerage access, private data and offline tests.
 
 ## Workflow
 

@@ -20,4 +20,4 @@ Read the GPUI Kit and GPUI sources matching `Cargo.lock` before using an API. Ch
 
 - Unit test draft conversion and state transitions with fixed dates and local fixtures. Exercise asynchronous failure, cancellation and stale responses without real accounts, secrets or network calls.
 - Use `#[gpui_kit::test]` with `TestAppContext` for headless interaction tests. Drive real clicks, keyboard and focus changes through stable IDs. Assert user-visible state or layout after the interaction. Re-query snapshots after a change.
-- Use GPUI's executor timers or the test harness's `wait_for` for deferred effects. Avoid wall-clock sleeps. Check pixels and native behaviour separately on macOS and report anything unverified.
+- Use GPUI's executor timers or the test harness's `wait_for` for deferred effects. Avoid wall-clock sleeps. Run `just screens` to inspect native Metal output in `target/screens` with example data. Check the installed build separately and report anything unverified.
