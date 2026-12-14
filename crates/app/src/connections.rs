@@ -162,6 +162,11 @@ impl Planner {
         if self.connections.request.is_some() || self.original.is_some() {
             return;
         }
+        if cfg!(feature = "mosaic-preview") {
+            self.connections.warning = Some("Fidelity is offline in this preview.".into());
+            cx.notify();
+            return;
+        }
         self.connections.warning = None;
         self.connections.writing_key = matches!(job, Job::Save(_) | Job::Forget);
         self.connections.status = match job {

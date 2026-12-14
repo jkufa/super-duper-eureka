@@ -60,6 +60,19 @@ fn crowded(date: CalendarDate) -> Plan {
     plan
 }
 
+fn study_date() -> CalendarDate {
+    CalendarDate::new(2026, 12, 13).unwrap_or_else(crate::planner::today)
+}
+
+pub fn preview(window: &mut gpui_kit::Window, cx: &mut gpui_kit::Context<Planner>) -> Planner {
+    let date = study_date();
+    let mut planner = Planner::new(date, window, cx);
+    planner.choose_design(Studio::Mosaic, cx);
+    planner.original = Some(std::mem::replace(&mut planner.plan, example(date)));
+    planner.select(None, cx);
+    planner
+}
+
 pub fn run() -> gpui_kit::Result<()> {
     let mut cx = HeadlessAppContext::with_platform(
         platform::current_platform(true).text_system(),
@@ -70,8 +83,7 @@ pub fn run() -> gpui_kit::Result<()> {
         crate::design::init(cx);
         cx.set_reduce_motion(true);
     });
-    let date = CalendarDate::new(2026, 12, 13)
-        .ok_or_else(|| std::io::Error::other("Invalid review date"))?;
+    let date = study_date();
     let compact = std::env::args().any(|arg| arg == "--compact");
     let (width, height, folder) = if compact {
         (1000., 650., "compact")
@@ -151,4 +163,32 @@ pub fn run() -> gpui_kit::Result<()> {
             .save(output.join(format!("{screen:?}.png").to_lowercase()))?;
     }
     Ok(())
+}
+
+#[cfg(all(test, feature = "mosaic-preview"))]
+#[gpui_kit::test]
+fn preview_opens_the_fixed_example_and_exits_to_an_empty_plan(cx: &mut gpui_kit::TestAppContext) {
+    cx.update(crate::design::init);
+    let mut planner = None;
+    let (_, cx) = cx.add_window_view(|window, cx| {
+        let app = cx.new(|cx| preview(window, cx));
+        Planner::bind_designs(&app, cx);
+        planner = Some(app.clone());
+        Root::new(app, window, cx)
+    });
+    let planner = planner.unwrap();
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        let app = planner.read(cx);
+        assert_eq!(app.studio, Studio::Mosaic);
+        assert_eq!(
+            app.plan.accounts[0].id,
+            example(study_date()).accounts[0].id
+        );
+        assert!(app.connections.request.is_none());
+        assert!(window.find("forecast-total").visible());
+        window.click("exit-example", cx);
+        assert!(planner.read(cx).plan.accounts.is_empty());
+        assert!(planner.read(cx).connections.request.is_none());
+    });
 }

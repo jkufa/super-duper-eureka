@@ -57,17 +57,30 @@ fn main() -> gpui_kit::Result<()> {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 window_min_size: Some(size(px(1000.), px(650.))),
                 titlebar: Some(TitlebarOptions {
-                    title: Some("Retirement Planner".into()),
+                    title: Some(
+                        if cfg!(feature = "mosaic-preview") {
+                            "Mosaic preview · Changes are temporary · Fidelity offline"
+                        } else {
+                            "Retirement Planner"
+                        }
+                        .into(),
+                    ),
                     ..Default::default()
                 }),
                 ..Default::default()
             };
-            let stored = store::Store::open().and_then(|store| {
-                let plan = store.read(planner::today())?;
-                Ok((store, plan))
-            });
             gpui_kit::open_window(options, cx, move |window, cx| {
-                let planner = cx.new(|cx| Planner::start(stored, window, cx));
+                let planner = cx.new(|cx| {
+                    #[cfg(feature = "screens")]
+                    if cfg!(feature = "mosaic-preview") {
+                        return studies::preview(window, cx);
+                    }
+                    let stored = store::Store::open().and_then(|store| {
+                        let plan = store.read(planner::today())?;
+                        Ok((store, plan))
+                    });
+                    Planner::start(stored, window, cx)
+                });
                 Planner::bind_designs(&planner, cx);
                 let quit = planner.downgrade();
                 cx.on_action(move |_: &Quit, cx: &mut App| {

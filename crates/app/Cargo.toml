@@ -24,3 +24,4 @@ gpui-kit = { version = "=0.13.0", default-features = false, features = ["test-su
 
 [features]
 screens = ["gpui-kit/test-support"]
+mosaic-preview = ["screens"]
