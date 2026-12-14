@@ -53,12 +53,16 @@ fn title() -> Div {
         .line_height(px(26.))
         .font_weight(FontWeight::SEMIBOLD)
 }
-fn notice(text: impl Into<SharedString>) -> Div {
+fn notice(id: impl Into<ElementId>, text: impl Into<SharedString>) -> gpui_kit::Stateful<Div> {
+    let text = text.into();
     div()
+        .id(id)
+        .role(gpui_kit::Role::Alert)
+        .aria_label(text.clone())
         .bg(rgb(crate::design::WARNING_BG))
         .text_color(rgb(WARN))
         .p(px(12.))
-        .child(text.into())
+        .child(text)
 }
 fn action(id: impl Into<ElementId>, text: impl Into<SharedString>, cx: &App) -> Button {
     Button::new(id)
@@ -310,8 +314,34 @@ impl Planner {
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
         let (heading, message, button) = change.prompt();
+        let message = if let Change::Attach { remote, local } = change
+            && let Some(source) = self
+                .connections
+                .report
+                .available
+                .iter()
+                .find(|a| a.id == *remote)
+            && let Some(target) = self.plan.accounts.iter().find(|a| a.id == *local)
+        {
+            format!(
+                "Replace {} ({} on {}) with {} ({} fetched {})? Your contribution rules, account name and return assumptions stay the same.",
+                target.name,
+                money(target.balance),
+                target.balance_as_of,
+                source.name,
+                money(source.balance),
+                source.as_of
+            )
+        } else {
+            message.to_owned()
+        };
         let change = change.clone();
         card()
+            .id("confirmation-message")
+            .role(gpui_kit::Role::AlertDialog)
+            .aria_label(heading)
+            .aria_description(message.clone())
+            .a11y_synthetic_children(|tree| tree.parent_node().set_modal())
             .occlude()
             .w(px(436.))
             .on_key_down(cx.listener(|this, event: &gpui_kit::KeyDownEvent, _, cx| {
@@ -351,7 +381,11 @@ impl Planner {
             .pb(px(32.))
             .gap(px(18.))
             .when(self.overlay.is_none(), |page| {
-                page.children(self.error.iter().map(|e| notice(e.to_owned())))
+                page.children(
+                    self.error
+                        .iter()
+                        .map(|e| notice("plan-error", e.to_owned())),
+                )
             })
             .map(|page| {
                 if self.show_connections {
@@ -380,7 +414,7 @@ impl Render for Planner {
                 card()
                     .w(px(500.))
                     .child(title().child("Couldn’t open your plan"))
-                    .child(notice(message.to_owned())),
+                    .child(notice("fatal-error", message.to_owned())),
             );
         }
         base.child(self.sidebar(cx))
@@ -414,7 +448,7 @@ impl Render for Planner {
                         .children(
                             self.error
                                 .iter()
-                                .map(|e| notice(e.to_owned()).max_w(px(520.))),
+                                .map(|e| notice("plan-error", e.to_owned()).max_w(px(520.))),
                         )
                         .child(body),
                 )

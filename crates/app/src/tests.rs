@@ -168,14 +168,21 @@ fn confirmation_contains_reverse_tab_and_escape_cancels(cx: &mut TestAppContext)
     });
     let app = app.unwrap();
     cx.simulate_resize(size(px(1100.), px(800.)));
+    cx.simulate_accessibility_activation();
     cx.update(|window, cx| {
         app.update(cx, |app, cx| {
             app.demo(cx);
             app.select(Some(app.plan.accounts[0].id.clone()), cx);
         });
         window.render_frame(cx);
+        let tree = window.debug_a11y_tree_json().unwrap();
+        assert!(tree.contains("Delete Monthly deposit"));
         let rule = app.read(cx).current().unwrap().contributions[0].id.clone();
         window.click(gpui_kit::SharedString::from(format!("delete-{rule}")), cx);
+        window.render_frame(cx);
+        let tree = window.debug_a11y_tree_json().unwrap();
+        assert!(tree.contains("Delete contribution?"));
+        assert!(tree.contains("Future projections will no longer include these deposits."));
         window.press("shift-tab", cx);
         assert!(
             window.find("confirm").focused() == Some(true)
@@ -211,6 +218,7 @@ fn link_existing_and_change_the_deposit_cutoff_until_the_next_fetch_day(cx: &mut
     });
     let app = app.unwrap();
     cx.simulate_resize(size(px(1100.), px(800.)));
+    cx.simulate_accessibility_activation();
     cx.update(|window, cx| {
         app.update(cx, |app, cx| {
             app.plan = crate::model::Plan::example(date());
@@ -224,6 +232,10 @@ fn link_existing_and_change_the_deposit_cutoff_until_the_next_fetch_day(cx: &mut
             gpui_kit::SharedString::from(format!("link-retirement-{}", first.id)),
             cx,
         );
+        window.render_frame(cx);
+        let tree = window.debug_a11y_tree_json().unwrap();
+        assert!(tree.contains("Replace Workplace 401(k) ($84,500 on 2026-12-13)"));
+        assert!(tree.contains("with Workplace plan ($10,500 fetched 2026-12-12)"));
         window.click("confirm", cx);
         window.click("view-retirement", cx);
         let linked = app.read(cx).current().unwrap();
@@ -240,5 +252,95 @@ fn link_existing_and_change_the_deposit_cutoff_until_the_next_fetch_day(cx: &mut
         app.update(cx, |app, cx| app.received(tomorrow, cx));
         assert!(app.read(cx).current().unwrap().balance_includes_deposits);
         assert_eq!(app.read(cx).plan.accounts.len(), 3);
+    });
+}
+
+#[gpui_kit::test]
+fn accessibility_identifies_import_actions_and_reports_key_errors(cx: &mut TestAppContext) {
+    cx.update(crate::design::init);
+    let mut app = None;
+    let (_, cx) = cx.add_window_view(|window, cx| {
+        let planner = cx.new(|cx| Planner::new(date(), window, cx));
+        app = Some(planner.clone());
+        Root::new(planner, window, cx)
+    });
+    let app = app.unwrap();
+    cx.simulate_resize(size(px(1240.), px(840.)));
+    cx.simulate_accessibility_activation();
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        window.click("welcome-connect", cx);
+        window.click("save-key", cx);
+        window.render_frame(cx);
+        let tree = window.debug_a11y_tree_json().unwrap();
+        let error = app.read(cx).connections.warning.as_deref().unwrap();
+        assert!(tree.contains(error));
+        assert!(tree.contains("Client ID") && tree.contains("Consumer key"));
+        app.update(cx, |app, cx| app.received(snapshot(12_000.), cx));
+        window.render_frame(cx);
+        let tree = window.debug_a11y_tree_json().unwrap();
+        assert!(tree.contains("Add to plan, Workplace plan, $12,000"));
+        assert!(tree.contains("fetched 2026-12-12"));
+    });
+}
+
+#[gpui_kit::test]
+fn accessibility_exposes_the_forecast_without_hover(cx: &mut TestAppContext) {
+    cx.update(crate::design::init);
+    let (_, cx) = cx.add_window_view(|window, cx| {
+        let planner = cx.new(|cx| Planner::new(date(), window, cx));
+        planner.update(cx, Planner::demo);
+        Root::new(planner, window, cx)
+    });
+    cx.simulate_resize(size(px(1240.), px(840.)));
+    cx.simulate_accessibility_activation();
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        let tree = window.debug_a11y_tree_json().unwrap();
+        for text in [
+            "Projected balance on ",
+            "$1,970,223",
+            "if returns shift",
+            "Starting balance $",
+            "Contributions $",
+            "Interest $",
+            "Effective rate ",
+            "Workplace 401(k), starting balance $84,500",
+            "Roth IRA, starting balance $22,100",
+            "2027 monthly results, opening $",
+        ] {
+            assert!(tree.contains(text), "Missing {text}");
+        }
+    });
+}
+
+#[gpui_kit::test]
+fn escape_returns_keyboard_focus_to_the_editor_trigger(cx: &mut TestAppContext) {
+    cx.update(crate::design::init);
+    let (_, cx) = cx.add_window_view(|window, cx| {
+        let planner = cx.new(|cx| Planner::new(date(), window, cx));
+        Root::new(planner, window, cx)
+    });
+    cx.simulate_resize(size(px(1000.), px(650.)));
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        for _ in 0..7 {
+            window.press("tab", cx);
+            if window.find("welcome-manual").focused() == Some(true) {
+                break;
+            }
+        }
+        assert_eq!(window.find("welcome-manual").focused(), Some(true));
+        window.press("enter", cx);
+        assert!(window.find("plan-editor").visible());
+    });
+    cx.update(|window, cx| {
+        window.press("escape", cx);
+    });
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("welcome-manual").focused(), Some(true));
+        window.press("tab", cx);
+        assert_eq!(window.find("example").focused(), Some(true));
     });
 }

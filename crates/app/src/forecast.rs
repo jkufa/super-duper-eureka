@@ -191,17 +191,23 @@ impl Forecast {
             .gap(px(24.))
             .children(
                 [
-                    metric(opening, amount_text(totals.opening), INK),
-                    metric("Contributions", amount_text(totals.deposits), INK),
+                    metric(opening, amount_text(totals.opening), INK, None),
+                    metric("Contributions", amount_text(totals.deposits), INK, None),
                     metric(
                         "Interest",
                         amount_text(totals.interest),
                         if totals.interest < 0. { LOSS } else { ACCENT },
+                        None,
                     ),
                     metric(
-                        rate_label(data),
+                        if data.portfolio {
+                            "Effective rate"
+                        } else {
+                            "Annual return"
+                        },
                         data.rate.map_or_else(|| "N/A".into(), percent),
                         INK,
+                        data.portfolio.then(|| rate_help(data)),
                     ),
                 ]
                 .into_iter()
@@ -238,7 +244,27 @@ impl Forecast {
                 let account = data.account(holding);
                 let closing = holding.balances[data.baseline.months.len()];
                 let share = (total > 0.).then(|| closing / total);
+                let fraction_text =
+                    share.map_or_else(|| "—".into(), |fraction| format!("{:.1}%", fraction * 100.));
+                let estimate = data
+                    .estimated(holding)
+                    .then(|| format!("Estimated from {}", date_text(account.balance_as_of())));
+                let description = format!(
+                    "{}, starting balance {}{}, annual return {}, final share {}, projected {}",
+                    account.name(),
+                    amount_text(holding.balances[0]),
+                    estimate
+                        .as_ref()
+                        .map(|text| format!(", {text}"))
+                        .unwrap_or_default(),
+                    percent(holding.rate),
+                    fraction_text,
+                    amount_text(closing)
+                );
                 row()
+                    .id(format!("breakdown-{}", account.id()))
+                    .role(Role::Label)
+                    .aria_label(description)
                     .border_t_1()
                     .border_color(rgb(LINE))
                     .py(px(12.))
@@ -252,11 +278,8 @@ impl Forecast {
                                         .font_weight(FontWeight::MEDIUM)
                                         .child(account.name().to_owned()),
                                 )
-                                .when(data.estimated(holding), |col| {
-                                    col.child(label().truncate().child(format!(
-                                        "Estimated from {}",
-                                        date_text(account.balance_as_of())
-                                    )))
+                                .when_some(estimate, |col, estimate| {
+                                    col.child(label().truncate().child(estimate))
                                 }),
                         ),
                     )
@@ -278,10 +301,7 @@ impl Forecast {
                                     ),
                                 )
                             })
-                            .child(div().w(px(46.)).text_right().child(share.map_or_else(
-                                || "—".into(),
-                                |fraction| format!("{:.1}%", fraction * 100.),
-                            ))),
+                            .child(div().w(px(46.)).text_right().child(fraction_text)),
                     )
                     .child(
                         cell()
@@ -292,16 +312,13 @@ impl Forecast {
     }
 }
 
-fn rate_label(data: &Projection) -> Div {
-    if !data.portfolio {
-        return row().child("Annual return");
-    }
+fn rate_help(data: &Projection) -> Div {
     let help = if data.rate.is_some() {
         "The annual return that would give the same final balance if you combined these accounts and contributions."
     } else {
         "No money is held long enough for the return to affect the final balance."
     };
-    row().gap(px(4.)).child("Effective rate").child(
+    row().child(
         row()
             .id("forecast-effective-rate-info")
             .role(Role::Image)
@@ -311,13 +328,20 @@ fn rate_label(data: &Projection) -> Div {
     )
 }
 
-fn metric(name: impl IntoElement, amount: String, color: u32) -> Div {
+fn metric(name: &'static str, amount: String, color: u32, help: Option<Div>) -> Div {
     column()
         .min_w_0()
         .gap(px(3.))
-        .child(label().truncate().child(name))
+        .child(
+            label()
+                .truncate()
+                .child(row().gap(px(4.)).child(name).children(help)),
+        )
         .child(
             div()
+                .id(name)
+                .role(Role::Label)
+                .aria_label(format!("{name} {amount}"))
                 .text_size(px(22.))
                 .line_height(px(28.))
                 .font_weight(FontWeight::MEDIUM)

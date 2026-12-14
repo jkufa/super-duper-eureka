@@ -163,7 +163,7 @@ impl Planner {
                         self.connections
                             .warning
                             .iter()
-                            .map(|s| notice(s.to_owned())),
+                            .map(|s| notice("sync-warning", s.to_owned())),
                     )
                 },
             )
@@ -277,6 +277,7 @@ impl Planner {
         let id = rule.id.to_owned();
         let remove = id.to_owned();
         let toggle = id.to_owned();
+        let verb = if rule.enabled { "Pause" } else { "Resume" };
         row()
             .bg(rgb(crate::design::CANVAS))
             .px(px(14.))
@@ -298,7 +299,8 @@ impl Planner {
                     } else {
                         IconName::Play
                     })
-                    .label(if rule.enabled { "Pause" } else { "Resume" })
+                    .label(verb)
+                    .accessibility_label(format!("{verb} {}, {}", rule.name, rule.description()))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         let mut plan = this.plan.clone();
                         if let Some(r) = plan
@@ -316,6 +318,7 @@ impl Planner {
                 Button::new(SharedString::from(format!("edit-{id}")))
                     .small()
                     .label("Edit")
+                    .accessibility_label(format!("Edit {}, {}", rule.name, rule.description()))
                     .on_click(cx.listener(move |this, _, w, cx| {
                         this.edit(
                             Edit::Rule {
@@ -332,6 +335,7 @@ impl Planner {
                     .small()
                     .ghost()
                     .label("Delete")
+                    .accessibility_label(format!("Delete {}, {}", rule.name, rule.description()))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.confirm(Change::DeleteRule(remove.to_owned()), window, cx)
                     })),

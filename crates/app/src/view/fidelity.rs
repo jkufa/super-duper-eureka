@@ -2,6 +2,14 @@ use super::*;
 use gpui_kit::component::input::Input;
 use retirement_sync::RemoteAccount;
 
+fn information(id: &'static str, text: &'static str) -> impl IntoElement {
+    muted()
+        .id(id)
+        .role(gpui_kit::Role::Label)
+        .aria_label(text)
+        .child(text)
+}
+
 impl Planner {
     pub(super) fn fidelity(&self, cx: &Context<Self>) -> Div {
         let sync = &self.connections;
@@ -10,11 +18,11 @@ impl Planner {
             .on_click(cx.listener(|this, _, _, cx| this.select(None, cx)));
         let about = card()
             .child(label().child("About your balances"))
-            .child(muted().child(concat!(
+            .child(information("balance-refresh", concat!(
                 "Balances refresh on launch and every six hours while open. Fidelity data can lag by ",
                 "up to 24 hours. Dates show when SnapTrade fetched each balance."
             )))
-            .child(muted().child(concat!(
+            .child(information("balance-eligibility", concat!(
                 "Only read-only USD investment balances are imported. Future contributions stay ",
                 "under your control. NetBenefits requires a Fidelity retail account."
             )));
@@ -28,10 +36,16 @@ impl Planner {
             .children(
                 sync.warning
                     .iter()
-                    .map(|message| notice(message.to_owned())),
+                    .map(|message| notice("sync-warning", message.to_owned())),
             )
             .when(!sync.status.is_empty(), |page| {
-                page.child(muted().child(sync.status.to_owned()))
+                page.child(
+                    muted()
+                        .id("sync-status")
+                        .role(gpui_kit::Role::Status)
+                        .aria_label(sync.status.to_owned())
+                        .child(sync.status.to_owned()),
+                )
             })
             .child(if sync.saved && !sync.replace {
                 self.accounts(cx)
@@ -73,18 +87,19 @@ impl Planner {
                 .label(format!("Reconnect {}", repair.name))
                 .on_click(cx.listener(move |this, _, _, cx| this.connect(Some(choice.clone()), cx)))
         });
-        let unavailable = sync
-            .report
-            .unavailable
-            .iter()
-            .map(|r| notice(format!("{} · {}", r.name, r.reason)));
+        let unavailable = sync.report.unavailable.iter().map(|r| {
+            notice(
+                format!("unavailable-{}", r.id),
+                format!("{} · {}", r.name, r.reason),
+            )
+        });
         let listing = card()
             .child(row().justify_between().child(label().child("Fidelity accounts"))
                 .child(row().child(refresh).child(connect)))
             .children(repairs)
             .children(sync.report.available.iter().map(|r| self.remote(r, cx)))
             .children(unavailable)
-            .child(muted().child(concat!(
+            .child(information("link-instructions", concat!(
                 "Add each account once. If you already entered a balance manually, choose Link existing. ",
                 "You can set the account type and contributions on its account page."
             )));
@@ -117,18 +132,27 @@ impl Planner {
                 this.connections.replace = false;
                 cx.notify();
             }));
-        let client = Input::new(&sync.client).id("client-id").disabled(busy);
-        let secret = Input::new(&sync.key).id("consumer-key").disabled(busy);
+        let client = Input::new(&sync.client)
+            .id("client-id")
+            .aria_label("Client ID")
+            .disabled(busy);
+        let secret = Input::new(&sync.key)
+            .id("consumer-key")
+            .aria_label("Consumer key")
+            .disabled(busy);
         card()
             .child(
                 label()
                     .text_size(px(18.))
                     .child("Set up SnapTrade Personal"),
             )
-            .child(muted().child(concat!(
-                "Use your own Personal API key. Your key stays in macOS Keychain. ",
-                "You’ll sign in to Fidelity in your browser."
-            )))
+            .child(information(
+                "key-instructions",
+                concat!(
+                    "Use your own Personal API key. Your key stays in macOS Keychain. ",
+                    "You’ll sign in to Fidelity in your browser."
+                ),
+            ))
             .child(row().child(dashboard).child(instructions))
             .child(
                 col()
@@ -146,6 +170,12 @@ impl Planner {
     }
 
     fn remote(&self, remote: &RemoteAccount, cx: &Context<Self>) -> Div {
+        let description = format!(
+            "{}, {}, fetched {}",
+            remote.name,
+            money(remote.balance),
+            remote.as_of
+        );
         let id = remote.id.to_owned();
         let mapping = id.to_owned();
         let local = self.plan.linked(remote);
@@ -176,6 +206,10 @@ impl Planner {
                                 return r.child(
                                     Button::new(SharedString::from(format!("relink-{id}")))
                                         .label(format!("Relink {}", a.name))
+                                        .accessibility_label(format!(
+                                            "Relink {} to {description}",
+                                            a.name
+                                        ))
                                         .disabled(disabled)
                                         .on_click(cx.listener(move |this, _, window, cx| {
                                             this.confirm(
@@ -192,6 +226,9 @@ impl Planner {
                             r.child(
                                 Button::new(SharedString::from(format!("view-{id}")))
                                     .label("View linked account")
+                                    .accessibility_label(format!(
+                                        "View linked account, {description}"
+                                    ))
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.select(Some(target.to_owned()), cx)
                                     })),
@@ -201,6 +238,9 @@ impl Planner {
                                 r.child(
                                     Button::new(SharedString::from(format!("map-{id}")))
                                         .label("Link existing")
+                                        .accessibility_label(format!(
+                                            "Link existing, {description}"
+                                        ))
                                         .disabled(disabled)
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             this.connections.mapping = Some(mapping.to_owned());
@@ -214,6 +254,7 @@ impl Planner {
                                     "Add to plan",
                                     cx,
                                 )
+                                .accessibility_label(format!("Add to plan, {description}"))
                                 .disabled(disabled)
                                 .on_click(
                                     cx.listener(move |this, _, _, cx| this.attach(&id, None, cx)),
@@ -232,6 +273,11 @@ impl Planner {
                             Button::new(SharedString::from(format!("link-{remote}-{local}")))
                                 .disabled(disabled)
                                 .label(format!("Link to {} · {}", a.name, money(a.balance)))
+                                .accessibility_label(format!(
+                                    "Link {description} to {}, {}",
+                                    a.name,
+                                    money(a.balance)
+                                ))
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     this.confirm(
                                         Change::Attach {

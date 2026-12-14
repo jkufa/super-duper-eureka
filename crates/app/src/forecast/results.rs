@@ -1,7 +1,7 @@
 use std::{collections::BTreeSet, ops::Range};
 
 use gpui_kit::{
-    Div, FontWeight,
+    Div, FontWeight, Role,
     base::TestSupportExt,
     component::{Icon, IconName},
     div,
@@ -35,6 +35,7 @@ struct Detail {
 }
 
 struct Step {
+    account_id: String,
     name: String,
     color: u32,
     calculation: String,
@@ -190,8 +191,8 @@ impl Results {
                 button(format!("forecast-year-{number}"))
                     .test_support()
                     .aria_label(format!(
-                        "{number} monthly results, closing at {}",
-                        amount_text(period.closing)
+                        "{number} monthly results, {}",
+                        period_label(&period)
                     ))
                     .aria_expanded(open)
                     .border_t_1()
@@ -230,9 +231,9 @@ impl Results {
                 ))
                 .test_support()
                 .aria_label(format!(
-                    "{name} {} calculation, closing at {}",
+                    "{name} {} calculation, {}",
                     current.year(),
-                    amount_text(period.closing)
+                    period_label(&period)
                 ))
                 .aria_expanded(open)
                 .text_size(px(12.))
@@ -274,6 +275,16 @@ fn cell() -> Div {
     div().flex_1().min_w_0().text_right().truncate()
 }
 
+fn period_label(period: &Period) -> String {
+    format!(
+        "opening {}, contributions {}, interest {}, closing {}",
+        amount_text(period.opening),
+        amount_text(period.deposits),
+        amount_text(period.interest),
+        amount_text(period.closing)
+    )
+}
+
 fn figures(amounts: &Period, cents: bool) -> [Div; 4] {
     let format = |amount| {
         if cents {
@@ -307,7 +318,10 @@ impl Detail {
             .bg(rgb(crate::design::SELECTED));
         match &self.steps {
             Ok(steps) => view.children(steps.iter().map(Step::render)),
-            Err(message) => view.child(div().text_color(rgb(LOSS)).child(message.to_owned())),
+            Err(message) => view
+                .role(Role::Alert)
+                .aria_label(message.to_owned())
+                .child(div().text_color(rgb(LOSS)).child(message.to_owned())),
         }
     }
 }
@@ -362,6 +376,7 @@ impl Step {
             })
             .collect();
         Ok(Self {
+            account_id: account.id().as_str().to_owned(),
             name: account.name().to_owned(),
             color: holding.color(),
             calculation,
@@ -375,8 +390,26 @@ impl Step {
         })
     }
 
-    fn render(&self) -> Div {
+    fn render(&self) -> impl IntoElement + use<> {
+        let deposits = self
+            .deposits
+            .iter()
+            .map(|(name, date, amount)| format!("{name}, {}, {date}", grouped(*amount, 2)))
+            .collect::<Vec<_>>()
+            .join(". ");
+        let summary = format!(
+            "{}, {}. Opening {}, contributions {}, interest {}, closing {}. {deposits}",
+            self.name,
+            self.calculation,
+            grouped(self.amounts.opening, 2),
+            grouped(self.amounts.deposits, 2),
+            grouped(self.amounts.interest, 2),
+            grouped(self.amounts.closing, 2)
+        );
         column()
+            .id(format!("step-{}", self.account_id))
+            .role(Role::Label)
+            .aria_label(summary)
             .gap(px(6.))
             .child(
                 row()

@@ -210,6 +210,10 @@ impl Render for Chart {
         let data = &self.data;
         let balance = amount_text(data.baseline.closing());
         let variance = data.scenario.interest().variance();
+        let heading = format!(
+            "Projected balance on {}",
+            date_text(data.scenario.end_date())
+        );
         let header = column()
             .min_w_0()
             .gap(px(3.))
@@ -217,16 +221,13 @@ impl Render for Chart {
                 label()
                     .text_size(px(13.))
                     .font_weight(FontWeight::MEDIUM)
-                    .child(format!(
-                        "Projected balance on {}",
-                        date_text(data.scenario.end_date())
-                    )),
+                    .child(heading.clone()),
             )
             .child(
                 div()
                     .id("forecast-total")
                     .role(Role::Label)
-                    .aria_label(balance.clone())
+                    .aria_label(format!("{heading}, {balance}"))
                     .test_support()
                     .text_size(px(if balance.len() > 13 { 32. } else { 46. }))
                     .line_height(px(54.))
@@ -266,7 +267,14 @@ impl Render for Chart {
                     .justify_between()
                     .gap(px(8.))
                     .when(variance > 0., |line| {
-                        line.child(label().child(range_text(data)))
+                        let range = range_text(data);
+                        line.child(
+                            label()
+                                .id("forecast-range")
+                                .role(Role::Label)
+                                .aria_label(range.clone())
+                                .child(range),
+                        )
                     })
                     .child(legend),
             )

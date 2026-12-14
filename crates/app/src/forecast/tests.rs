@@ -196,6 +196,7 @@ fn month_inspection_and_band_changes_follow_real_clicks(cx: &mut TestAppContext)
         )
     });
     cx.simulate_resize(size(px(940.), px(1200.)));
+    cx.simulate_accessibility_activation();
     cx.update(|window, cx| {
         window.render_frame(cx);
         assert!(window.try_find("forecast-month-2026-12").is_none());
@@ -204,6 +205,9 @@ fn month_inspection_and_band_changes_follow_real_clicks(cx: &mut TestAppContext)
         assert!(window.try_find("forecast-calculation").is_none());
         window.click("forecast-month-2026-12", cx);
         assert!(window.find("forecast-calculation").visible());
+        let tree = window.debug_a11y_tree_json().unwrap();
+        assert!(tree.contains("17 of 31 days from Dec 15, 2026"));
+        assert!(tree.contains("Paycheck, $100.00"));
         let baseline = window.find("forecast-month-2026-12");
         window.click("results-higher", cx);
         assert!(window.try_find("forecast-calculation").is_none());

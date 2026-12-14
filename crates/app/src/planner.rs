@@ -69,6 +69,7 @@ pub struct Planner {
     pub selected: Option<String>,
     pub forecast: Option<Entity<Forecast>>,
     pub overlay: Option<Overlay>,
+    restore_focus: Option<Subscription>,
     pub error: Option<String>,
     pub connections: Connections,
     pub show_connections: bool,
@@ -118,6 +119,7 @@ impl Planner {
             selected: None,
             forecast: None,
             overlay: None,
+            restore_focus: None,
             error: None,
             connections: Connections::new(window, cx),
             show_connections: false,
@@ -223,10 +225,25 @@ impl Planner {
         cx.notify();
     }
 
+    fn remember_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let trigger = window.focused(cx);
+        self.restore_focus = Some(cx.on_focus_lost(window, move |this, window, cx| {
+            if this.overlay.is_none() {
+                this.restore_focus = None;
+                if let Some(handle) = trigger.as_ref().filter(|handle| handle.is_rendered(window)) {
+                    handle.focus(window, cx);
+                } else {
+                    window.focus_next(cx);
+                }
+            }
+        }));
+    }
+
     pub fn edit(&mut self, edit: Edit, window: &mut Window, cx: &mut Context<Self>) {
         if self.saving.is_some() || self.overlay.is_some() {
             return;
         }
+        self.remember_focus(window, cx);
         let panel = cx.new(|cx| Editor::new(edit, &self.plan, self.date, window, cx));
         let subscription = cx.subscribe(&panel, |this, _, event, cx| {
             if this.saving.is_some() {
@@ -251,6 +268,7 @@ impl Planner {
         if self.overlay.is_some() || self.saving.is_some() {
             return;
         }
+        self.remember_focus(window, cx);
         let focus = cx.focus_handle();
         focus.focus(window, cx);
         self.overlay = Some(Overlay::Confirm(change, focus));
