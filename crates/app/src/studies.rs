@@ -6,7 +6,7 @@ use gpui_kit::{
 };
 use retirement_core::date::CalendarDate;
 
-use crate::{design::Studio, model::Plan, planner::Planner};
+use crate::{model::Plan, planner::Planner};
 
 #[derive(Clone, Copy, Debug)]
 enum Screen {
@@ -67,7 +67,6 @@ fn study_date() -> CalendarDate {
 pub fn preview(window: &mut gpui_kit::Window, cx: &mut gpui_kit::Context<Planner>) -> Planner {
     let date = study_date();
     let mut planner = Planner::new(date, window, cx);
-    planner.choose_design(Studio::Mosaic, cx);
     planner.original = Some(std::mem::replace(&mut planner.plan, example(date)));
     planner.select(None, cx);
     planner
@@ -98,8 +97,6 @@ pub fn run() -> gpui_kit::Result<()> {
     let handle = cx
         .open_window(size(px(width), px(height)), |window, cx| {
             let planner = cx.new(|cx| Planner::new(date, window, cx));
-            Planner::bind_designs(&planner, cx);
-            planner.update(cx, |p, cx| p.choose_design(Studio::Mosaic, cx));
             app = Some(planner.clone());
             cx.new(|cx| Root::new(planner, window, cx))
         })?
@@ -172,7 +169,6 @@ fn preview_opens_the_fixed_example_and_exits_to_an_empty_plan(cx: &mut gpui_kit:
     let mut planner = None;
     let (_, cx) = cx.add_window_view(|window, cx| {
         let app = cx.new(|cx| preview(window, cx));
-        Planner::bind_designs(&app, cx);
         planner = Some(app.clone());
         Root::new(app, window, cx)
     });
@@ -180,7 +176,6 @@ fn preview_opens_the_fixed_example_and_exits_to_an_empty_plan(cx: &mut gpui_kit:
     cx.update(|window, cx| {
         window.render_frame(cx);
         let app = planner.read(cx);
-        assert_eq!(app.studio, Studio::Mosaic);
         assert_eq!(
             app.plan.accounts[0].id,
             example(study_date()).accounts[0].id

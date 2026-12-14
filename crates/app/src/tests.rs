@@ -324,7 +324,7 @@ fn escape_returns_keyboard_focus_to_the_editor_trigger(cx: &mut TestAppContext) 
     cx.simulate_resize(size(px(1000.), px(650.)));
     cx.update(|window, cx| {
         window.render_frame(cx);
-        for _ in 0..10 {
+        for _ in 0..7 {
             window.press("tab", cx);
             if window.find("welcome-manual").focused() == Some(true) {
                 break;
@@ -342,102 +342,5 @@ fn escape_returns_keyboard_focus_to_the_editor_trigger(cx: &mut TestAppContext) 
         assert_eq!(window.find("welcome-manual").focused(), Some(true));
         window.press("tab", cx);
         assert_eq!(window.find("example").focused(), Some(true));
-    });
-}
-
-#[gpui_kit::test]
-fn design_switching_preserves_the_active_forecast_and_plan(cx: &mut TestAppContext) {
-    use crate::design::Studio;
-    cx.update(crate::design::init);
-    let mut app = None;
-    let (_, cx) = cx.add_window_view(|window, cx| {
-        let planner = cx.new(|cx| Planner::new(date(), window, cx));
-        Planner::bind_designs(&planner, cx);
-        app = Some(planner.clone());
-        Root::new(planner, window, cx)
-    });
-    let app = app.unwrap();
-    cx.simulate_resize(size(px(1000.), px(650.)));
-    cx.update(|window, cx| {
-        window.render_frame(cx);
-        window.click("previous-design", cx);
-        assert_eq!(app.read(cx).studio, Studio::Assembly);
-        window.click("next-design", cx);
-        assert_eq!(app.read(cx).studio, Studio::Index);
-        window.click("example", cx);
-        let plan = app.read(cx).plan.clone();
-        let forecast = app.read(cx).forecast.clone();
-        window.click("chart-growth", cx);
-        for studio in Studio::ALL.into_iter().cycle().take(8) {
-            assert_eq!(app.read(cx).studio, studio);
-            assert!(
-                window
-                    .find("forecast-total")
-                    .label()
-                    .unwrap()
-                    .contains("$1,970,223")
-            );
-            assert_eq!(window.find("chart-growth").selected(), Some(true));
-            assert_eq!(
-                window.try_find("forecast-ruler").is_some(),
-                studio == Studio::Timeline
-            );
-            assert_eq!(
-                window.try_find("forecast-allocation").is_some(),
-                studio == Studio::Mosaic
-            );
-            assert!(window.find("next-design").bounds().right() <= px(248.));
-            window.click("next-design", cx);
-        }
-        assert_eq!(app.read(cx).forecast, forecast);
-        assert_eq!(app.read(cx).plan, plan);
-        let id = plan.accounts[0].id.clone();
-        window.click(gpui_kit::SharedString::from(format!("select-{id}")), cx);
-        window.press("cmd-4", cx);
-        assert_eq!(app.read(cx).studio, Studio::Timeline);
-        assert_eq!(app.read(cx).selected.as_ref(), Some(&id));
-        assert!(window.find("forecast-ruler").visible());
-        window.click("add-rule", cx);
-        window.press("cmd-2", cx);
-        assert_eq!(app.read(cx).studio, Studio::Timeline);
-        window.press("escape", cx);
-    });
-    cx.update(|window, cx| {
-        window.press("cmd-0", cx);
-        assert_eq!(app.read(cx).studio, Studio::Index);
-        window.click("exit-example", cx);
-        assert!(app.read(cx).plan.accounts.is_empty());
-    });
-}
-
-#[gpui_kit::test]
-fn design_picker_selects_a_named_design(cx: &mut TestAppContext) {
-    use crate::design::Studio;
-    cx.update(crate::design::init);
-    let mut app = None;
-    let (_, cx) = cx.add_window_view(|window, cx| {
-        let planner = cx.new(|cx| Planner::new(date(), window, cx));
-        Planner::bind_designs(&planner, cx);
-        app = Some(planner.clone());
-        Root::new(planner, window, cx)
-    });
-    let app = app.unwrap();
-    cx.simulate_resize(size(px(1000.), px(650.)));
-    cx.update(|window, cx| {
-        window.render_frame(cx);
-        window.click("design-picker", cx);
-    });
-    cx.run_until_parked();
-    cx.update(|window, cx| {
-        window.render_frame(cx);
-        window.press("down", cx);
-        window.press("down", cx);
-        window.press("enter", cx);
-    });
-    cx.run_until_parked();
-    cx.update(|window, cx| {
-        window.render_frame(cx);
-        assert_eq!(app.read(cx).studio, Studio::Contour);
-        assert!(window.find("example").visible());
     });
 }

@@ -1,12 +1,6 @@
 use gpui_kit::{Div, PathBuilder, canvas, div, point, prelude::*, px, rgb, rgba};
 
-use super::{INK, PAPER};
-const COBALT: u32 = 0x2631ee;
-const VERMILION: u32 = 0xff4218;
-const GREEN: u32 = 0x00865c;
-pub const SERIES: [u32; 10] = [
-    COBALT, VERMILION, GREEN, 0xb23ad9, 0xffac00, 0x174664, 0xd40061, 0x0083ad, 0x795040, 0x696bc3,
-];
+use super::{COBALT, GREEN, INK, PAPER, SERIES, VERMILION};
 
 #[derive(Clone, Copy)]
 pub enum Motif {

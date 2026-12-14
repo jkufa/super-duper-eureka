@@ -1,7 +1,3 @@
-mod allocation;
-mod headers;
-use super::{Assembly, Contours, Print, Studio};
-use std::cell::OnceCell;
 use std::rc::Rc;
 
 use gpui_kit::{
@@ -9,14 +5,16 @@ use gpui_kit::{
     base::TestSupportExt,
     component::chart::AreaChart,
     component::plot::{Plot, PlotElement, TooltipState},
-    div, linear_color_stop, linear_gradient,
+    div,
     prelude::*,
     px, rgb, rgba,
 };
 
+mod allocation;
+
 use super::{
-    ACCENT, INK, LINE, MONTHS, MUTED, amount_text, choice, column, data::Projection, date_text,
-    label, percent, row, switch,
+    ACCENT, INK, LINE, MONTHS, MUTED, account_color, amount_text, choice, column, data::Projection,
+    date_text, dot, label, percent, row, switch,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -79,18 +77,16 @@ impl Plot for CrosshairChart {
 struct Layer {
     name: String,
     color: u32,
-    print: Print,
     fill: u32,
     amounts: Rc<[f64]>,
     heights: Rc<[f64]>,
 }
 
 impl Layer {
-    fn new(name: String, color: u32, print: Print, amounts: Rc<[f64]>) -> Self {
+    fn new(name: String, color: u32, amounts: Rc<[f64]>) -> Self {
         Self {
             name,
             color,
-            print,
             fill: color,
             heights: Rc::clone(&amounts),
             amounts,
@@ -99,19 +95,16 @@ impl Layer {
 }
 
 pub(super) struct Chart {
-    pub(super) studio: Studio,
-    contours: OnceCell<Contours>,
-    assembly: OnceCell<Option<Assembly>>,
-    highlighted: Option<usize>,
     data: Rc<Projection>,
     mode: Mode,
     modes: Vec<Mode>,
     ticks: Rc<[SharedString]>,
     layers: Rc<[Layer]>,
+    highlighted: Option<usize>,
 }
 
 impl Chart {
-    pub fn new(data: Rc<Projection>, studio: Studio) -> Self {
+    pub fn new(data: Rc<Projection>) -> Self {
         let mut modes = Vec::new();
         let losses = data.baseline.months.iter().any(|row| row.interest() < 0.);
         if data.accounts.len() > 1 || losses {
@@ -124,33 +117,23 @@ impl Chart {
             modes.push(Mode::Range);
         }
         let mode = modes[0];
-        let ticks = axis_dates(&data, studio);
-        let layers = layers(&data, mode, studio);
+        let ticks = axis_dates(&data);
+        let layers = layers(&data, mode);
         Self {
-            studio,
-            contours: OnceCell::new(),
-            assembly: OnceCell::new(),
-            highlighted: None,
             data,
             mode,
             modes,
             ticks,
             layers,
+            highlighted: None,
         }
-    }
-
-    pub(super) fn choose_design(&mut self, studio: Studio) {
-        self.studio = studio;
-        self.highlighted = None;
-        self.ticks = axis_dates(&self.data, studio);
-        self.layers = layers(&self.data, self.mode, studio);
     }
 
     fn select(&mut self, mode: Mode) {
         if self.mode != mode {
-            self.mode = mode;
             self.highlighted = None;
-            self.layers = layers(&self.data, mode, self.studio);
+            self.mode = mode;
+            self.layers = layers(&self.data, mode);
         }
     }
 
@@ -163,7 +146,7 @@ impl Chart {
                 Mode::Range => ("chart-range", "Return range"),
             };
             choice(id, text, self.mode == mode)
-                .when(self.studio == Studio::Mosaic, |control| control.px(px(10.)))
+                .px(px(10.))
                 .test_support()
                 .on_click(cx.listener(move |chart, _, _, cx| {
                     chart.select(mode);
@@ -172,7 +155,7 @@ impl Chart {
         }))
     }
 
-    fn plot(&self, scale: f32) -> CrosshairChart {
+    fn plot(&self) -> CrosshairChart {
         let ceiling = upper_bound(
             self.layers
                 .iter()
@@ -184,7 +167,6 @@ impl Chart {
         let data = Rc::clone(&self.data);
         let layers = Rc::clone(&self.layers);
         let mode = self.mode;
-        let studio = self.studio;
         let description = match mode {
             Mode::Accounts => "Projected balances by account",
             Mode::Growth => "Starting balance, contributions and interest",
@@ -207,22 +189,14 @@ impl Chart {
             .y_domain(0., ceiling)
             .y_padding(0., 0.)
             .y_tick_format(axis_money)
-            .tooltip_content(move |&index, _, _| tooltip(&data, &layers, mode, index, studio));
+            .tooltip_content(move |&index, _, _| tooltip(&data, &layers, mode, index));
         let chart = self
             .layers
             .iter()
             .enumerate()
             .rev()
             .fold(chart, |chart, (i, layer)| {
-                if self.studio == Studio::Cadence {
-                    return layer.print.passes(scale).fold(chart, |chart, pass| {
-                        let heights = Rc::clone(&layer.heights);
-                        chart
-                            .y(move |&index| heights[index])
-                            .stroke(rgb(layer.print.ink()))
-                            .fill(pass)
-                    });
-                }
+                let layers = Rc::clone(&self.layers);
                 let ink = |color| {
                     if self.highlighted.is_some_and(|index| index != i) {
                         rgb(color).blend(rgba(0xffffffcd))
@@ -230,19 +204,10 @@ impl Chart {
                         rgb(color)
                     }
                 };
-                let heights = Rc::clone(&layer.heights);
-                let fill = ink(layer.fill);
-                let chart = chart
-                    .y(move |&index| heights[index])
-                    .stroke(ink(layer.color));
-                match self.studio {
-                    Studio::Contour | Studio::Mosaic | Studio::Type => chart.fill(fill),
-                    _ => chart.fill(linear_gradient(
-                        180.,
-                        linear_color_stop(fill.blend(rgba(0xffffff2a)), 0.),
-                        linear_color_stop(fill.blend(rgba(0xffffff66)), 1.),
-                    )),
-                }
+                chart
+                    .y(move |&index| layers[i].heights[index])
+                    .stroke(ink(layer.color))
+                    .fill(ink(layer.fill))
             });
         CrosshairChart(chart)
     }
@@ -250,57 +215,96 @@ impl Chart {
 
 impl Render for Chart {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let data = &self.data;
+        let balance = amount_text(data.baseline.closing());
         let compact = crate::design::compact(window);
-        let (height, above, below) = match self.studio {
-            Studio::Index | Studio::Cadence => (255., 24., 25.),
-            Studio::Contour => (if compact { 180. } else { 200. }, 16., 16.),
-            Studio::Mosaic => (
-                if compact && !self.data.portfolio {
-                    186.
-                } else {
-                    200.
-                },
-                16.,
-                16.,
-            ),
-            Studio::Type => (
-                if compact && !self.data.portfolio {
-                    148.
-                } else {
-                    208.
-                },
-                18.,
-                22.,
-            ),
-            Studio::Timeline => (
-                if compact { 180. } else { 255. },
-                if compact { 12. } else { 18. },
-                20.,
-            ),
-            Studio::Assembly => (
-                if compact { 170. } else { 215. },
-                if compact { 12. } else { 20. },
-                25.,
-            ),
+        let side = ((window.viewport_size().width.as_f32() - 380.) / 10.)
+            .floor()
+            .clamp(62., 90.);
+        let shares = self.shares();
+        let size = match balance.len() {
+            0..=10 if !compact => 64.,
+            0..=10 => 52.,
+            11..=13 if !compact => 48.,
+            _ => 36.,
         };
+        let heading = format!(
+            "Projected balance on {}",
+            date_text(data.scenario.end_date())
+        );
+        let header = column()
+            .flex_1()
+            .min_w_0()
+            .gap(px(5.))
+            .child(
+                label()
+                    .text_size(px(14.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(heading.clone()),
+            )
+            .child(
+                div()
+                    .id("forecast-total")
+                    .role(Role::Label)
+                    .aria_label(format!("{heading}, {balance}"))
+                    .test_support()
+                    .text_size(px(size))
+                    .line_height(px(size + 8.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(balance),
+            )
+            .when(data.scenario.interest().variance() > 0., |line| {
+                let text = range_text(data);
+                line.child(
+                    label()
+                        .id("forecast-range")
+                        .role(Role::Label)
+                        .aria_label(text.clone())
+                        .child(text),
+                )
+            });
         column()
             .w_full()
             .flex_none()
-            .child(self.header(window, cx))
+            .child(
+                row()
+                    .gap(px(18.))
+                    .child(header)
+                    .min_h(px(side * 2.))
+                    .when(self.mode == Mode::Range, |hero| {
+                        hero.child(self.range_balances(side))
+                    })
+                    .when(!shares.is_empty(), |hero| {
+                        hero.child(self.allocation(&shares, side, cx))
+                    }),
+            )
+            .child(
+                row()
+                    .mt(px(16.))
+                    .gap(px(8.))
+                    .child(self.allocation_legend(&shares, cx))
+                    .when(self.modes.len() > 1, |header| {
+                        header.child(self.controls(cx))
+                    }),
+            )
             .child(
                 div()
                     .id("forecast-plot")
                     .test_support()
                     .w_full()
-                    .h(px(height))
-                    .mt(px(above))
-                    .mb(px(below))
-                    .child(self.plot(window.scale_factor())),
+                    .h(px(if compact && !data.portfolio {
+                        186.
+                    } else {
+                        200.
+                    }))
+                    .mt(px(16.))
+                    .mb(px(16.))
+                    .child(self.plot()),
             )
     }
 }
 
-fn layers(data: &Projection, mode: Mode, studio: Studio) -> Rc<[Layer]> {
+fn layers(data: &Projection, mode: Mode) -> Rc<[Layer]> {
     let base = &data.baseline;
     let boundaries = 0..base.months.len() + 1;
     let mut layers = match mode {
@@ -319,15 +323,13 @@ fn layers(data: &Projection, mode: Mode, studio: Studio) -> Rc<[Layer]> {
                     layers.push(Layer::new(
                         format!("{} other accounts", rest.len()),
                         MUTED,
-                        Print::Group,
                         amounts,
                     ));
                     break;
                 }
                 layers.push(Layer::new(
                     data.account(holding).name().to_owned(),
-                    holding.color(studio),
-                    holding.print,
+                    holding.color(),
                     Rc::clone(&holding.balances),
                 ));
             }
@@ -336,44 +338,36 @@ fn layers(data: &Projection, mode: Mode, studio: Studio) -> Rc<[Layer]> {
         Mode::Growth => vec![
             Layer::new(
                 "Starting balance".into(),
-                studio.color(2),
-                Print::Hatch,
+                account_color(2),
                 vec![base.opening; boundaries.len()].into(),
             ),
             Layer::new(
                 "Contributions".into(),
-                studio.color(1),
-                Print::Solid,
+                account_color(1),
                 std::iter::once(0.)
                     .chain(base.months.iter().map(|m| m.contributions()))
                     .collect(),
             ),
             Layer::new(
                 "Interest".into(),
-                studio.color(0),
-                Print::Slash,
+                account_color(0),
                 std::iter::once(0.)
                     .chain(base.months.iter().map(|m| m.interest()))
                     .collect(),
             ),
         ],
         Mode::Range => {
-            let (lower, base_fill, higher, higher_fill) = if studio == Studio::Type {
-                (0xf3f3f3, 0xb5b5b5, crate::design::SIGNAL, 0xffd9ca)
-            } else {
-                (0xf3f4f6, 0xa2c6ff, studio.color(0), 0xdae9ff)
-            };
             return [
-                ("Lower", 0x707070, lower, Print::Hatch, &data.lower),
-                ("Baseline", ACCENT, base_fill, Print::Solid, base),
-                ("Higher", higher, higher_fill, Print::Slash, &data.higher),
+                ("Lower", 0x707070, 0xf3f4f6, &data.lower),
+                ("Baseline", ACCENT, 0xa2c6ff, base),
+                ("Higher", account_color(0), 0xdae9ff, &data.higher),
             ]
             .into_iter()
-            .map(|(name, color, fill, print, series)| {
+            .map(|(name, color, fill, series)| {
                 let amounts = boundaries.clone().map(|i| series.balance(i)).collect();
                 Layer {
                     fill,
-                    ..Layer::new(name.into(), color, print, amounts)
+                    ..Layer::new(name.into(), color, amounts)
                 }
             })
             .collect();
@@ -412,7 +406,7 @@ fn range_text(data: &Projection) -> String {
     format!("{range} if returns shift by ±{shift} percentage {points}")
 }
 
-fn axis_dates(data: &Projection, studio: Studio) -> Rc<[SharedString]> {
+fn axis_dates(data: &Projection) -> Rc<[SharedString]> {
     let months = &data.baseline.months;
     let start = data.scenario.today();
     let end = data.scenario.end_date();
@@ -425,7 +419,7 @@ fn axis_dates(data: &Projection, studio: Studio) -> Rc<[SharedString]> {
             };
             if months.len() <= 6 && (i == 0 || i == months.len()) {
                 date_text(if i == 0 { start } else { end }).into()
-            } else if months.len() > 96 && studio != Studio::Contour {
+            } else if months.len() > 96 {
                 year.to_string().into()
             } else {
                 format!("{} {year}", MONTHS[month as usize - 1]).into()
@@ -464,7 +458,6 @@ fn tooltip(
     layers: &[Layer],
     mode: Mode,
     index: usize,
-    studio: Studio,
 ) -> impl IntoElement + use<> {
     let months = &data.baseline.months;
     let when = if index == 0 {
@@ -508,7 +501,7 @@ fn tooltip(
             view.children(layers.iter().map(|layer| {
                 row()
                     .gap(px(7.))
-                    .child(studio.swatch(layer.color, layer.print))
+                    .child(dot(layer.color))
                     .child(
                         label()
                             .min_w_0()
@@ -541,7 +534,7 @@ fn tooltip(
 #[cfg(test)]
 mod tests {
     use super::super::tests::{file, scenario};
-    use super::{Chart, Mode, Projection, Studio, axis_dates, axis_money, upper_bound};
+    use super::{Chart, Mode, Projection, axis_money, upper_bound};
     use serde_json::json;
 
     #[gpui_kit::test]
@@ -552,7 +545,7 @@ mod tests {
         cx.update(crate::design::init);
         cx.update(|cx| {
             let data = Projection::new(scenario(file()), None).unwrap();
-            let plot = Chart::new(data.into(), Studio::Index).plot(1.);
+            let plot = Chart::new(data.into()).plot();
             let bounds = Bounds::new(point(px(0.), px(0.)), size(px(700.), px(250.)));
             let cursor = bounds.center();
             let state = plot.tooltip_state(cursor, bounds, cx).unwrap();
@@ -570,7 +563,7 @@ mod tests {
     #[test]
     fn stacked_heights_and_unstacked_tooltip_values_are_distinct() {
         let data = Projection::new(scenario(file()), None).unwrap();
-        let mut chart = Chart::new(data.into(), Studio::Index);
+        let mut chart = Chart::new(data.into());
         assert_eq!(chart.mode, Mode::Accounts);
         assert_eq!(chart.layers[1].amounts[0], 25_000.);
         assert_eq!(chart.layers[1].heights[0], chart.data.baseline.opening);
@@ -595,7 +588,7 @@ mod tests {
         let mut raw = file();
         raw["interest"] = json!({ "annualRate": -0.08 });
         let data = Projection::new(scenario(raw), Some("ira")).unwrap();
-        let chart = Chart::new(data.into(), Studio::Index);
+        let chart = Chart::new(data.into());
         assert_eq!(chart.modes, [Mode::Accounts]);
         assert_eq!(
             chart.layers[0].heights.last(),
@@ -612,57 +605,6 @@ mod tests {
         for peak in [0., 0.01, 1000., 3_000_119., f64::MAX] {
             let bound = upper_bound(peak);
             assert!(bound.is_finite() && bound > 0. && bound >= peak);
-        }
-    }
-    #[test]
-    fn long_forecasts_distinguish_the_months_at_each_year_boundary() {
-        let mut raw = file();
-        raw["endDate"] = json!("2056-01-01");
-        let data = Projection::new(scenario(raw), None).unwrap();
-        let ticks = axis_dates(&data, Studio::Contour);
-        assert_eq!(ticks[0], "Dec 2026");
-        assert_eq!(ticks[1], "Jan 2027");
-        assert_eq!(ticks[12], "Dec 2027");
-        assert_eq!(ticks[data.baseline.months.len()], "Jan 2056");
-    }
-
-    #[gpui_kit::test]
-    fn projected_balance_keeps_its_label_and_fits_at_minimum_width(
-        cx: &mut gpui_kit::TestAppContext,
-    ) {
-        use crate::forecast::Forecast;
-        use gpui_kit::{base::Root, px, size, test::TestWindowExt};
-
-        cx.update(crate::design::init);
-        cx.update(|cx| cx.set_reduce_motion(true));
-        for (amount, expected) in [
-            (0., "$0"),
-            (99_999., "$99,999"),
-            (100_000., "$100,000"),
-            (123_456_789_012., "$123,456,789,012"),
-            (999_999_999_999.9, "$1,000,000,000,000"),
-            (1e12, "$1.000e12"),
-        ] {
-            let mut raw = file();
-            raw["accounts"][1]["balance"] = json!(amount);
-            let (_, window) = cx.add_window_view(|window, cx| {
-                Root::new(
-                    Forecast::build(scenario(raw), Some("cash"), Studio::Type, cx).unwrap(),
-                    window,
-                    cx,
-                )
-            });
-            window.simulate_resize(size(px(688.), px(650.)));
-            window.update(|window, cx| {
-                window.render_frame(cx);
-                let total = window.find("forecast-total");
-                let plot = window.find("forecast-plot").bounds();
-                assert!(total.label().unwrap().ends_with(expected));
-                assert!(total.visible());
-                assert!(total.bounds().right() <= plot.right());
-                assert!(total.bounds().bottom() < plot.top());
-                assert!(window.find("chart-growth").bounds().bottom() < plot.top());
-            });
         }
     }
 }

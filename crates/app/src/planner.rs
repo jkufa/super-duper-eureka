@@ -2,9 +2,8 @@ use std::{sync::Arc, time::Duration};
 
 use crate::{
     connections::Connections,
-    design::{ChooseDesign, Studio},
     editor::{Edit, Editor, EditorEvent},
-    forecast::{Assembly, Forecast},
+    forecast::Forecast,
     model::{Account, Plan},
     store::Store,
 };
@@ -65,8 +64,6 @@ impl Change {
 }
 
 pub struct Planner {
-    pub studio: Studio,
-    pub example_art: Option<Assembly>,
     pub plan: Plan,
     pub date: CalendarDate,
     pub selected: Option<String>,
@@ -117,8 +114,6 @@ impl Planner {
 
     pub fn new(date: CalendarDate, window: &mut Window, cx: &mut Context<Self>) -> Self {
         Self {
-            studio: Studio::Index,
-            example_art: None,
             plan: Plan::empty(date),
             date,
             selected: None,
@@ -180,11 +175,6 @@ impl Planner {
     pub fn advance_date(&mut self, now: CalendarDate, cx: &mut Context<Self>) {
         if now != self.date {
             self.date = now;
-            self.example_art = if self.studio == Studio::Assembly {
-                Assembly::example(now)
-            } else {
-                None
-            };
             self.reload(cx);
         }
     }
@@ -192,27 +182,6 @@ impl Planner {
     pub fn current(&self) -> Option<&Account> {
         let id = self.selected.as_ref()?;
         self.plan.accounts.iter().find(|a| a.id == *id)
-    }
-
-    pub fn bind_designs(planner: &Entity<Self>, cx: &mut gpui_kit::App) {
-        let app = planner.downgrade();
-        cx.on_action(move |choice: &ChooseDesign, cx| {
-            let _ = app.update(cx, |app, cx| app.choose_design(choice.0, cx));
-        });
-    }
-
-    pub fn choose_design(&mut self, studio: Studio, cx: &mut Context<Self>) {
-        if self.studio == studio || self.saving.is_some() || self.overlay.is_some() {
-            return;
-        }
-        self.studio = studio;
-        if studio == Studio::Assembly && self.example_art.is_none() {
-            self.example_art = Assembly::example(self.date);
-        }
-        if let Some(view) = &self.forecast {
-            view.update(cx, |view, cx| view.choose_design(studio, cx));
-        }
-        cx.notify();
     }
 
     pub fn select(&mut self, id: Option<String>, cx: &mut Context<Self>) {
@@ -241,7 +210,7 @@ impl Planner {
         if plan.accounts.is_empty() {
             return Ok(None);
         }
-        Forecast::build(scenario.into(), selected, self.studio, cx).map(Some)
+        Forecast::build(scenario.into(), selected, cx).map(Some)
     }
 
     fn reload(&mut self, cx: &mut Context<Self>) {

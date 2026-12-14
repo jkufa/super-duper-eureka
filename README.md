@@ -16,15 +16,11 @@ The app checks for new balances on launch, every six hours while open and on dem
 
 One local plan is saved automatically in `~/Library/Application Support/Retirement Planner/plan.json`. It contains personal financial data in plain JSON. See the [desktop guide](implementation/rust-redesign/05-desktop.md) for defaults, backup and reconnection.
 
-## Try the designs
+## Explore Mosaic
 
-Choose **Open example**, then use **Design** at the bottom of the sidebar. The arrows cycle through the designs. The macOS Design menu and shortcuts select one directly.
+Open the example to explore a sample plan. Hover over a tile or its legend entry to highlight the same account in the chart. Growth shows starting balance, deposits and interest. Return range shows independent scenarios.
 
-| ⌘0 | ⌘1 | ⌘2 | ⌘3 | ⌘4 | ⌘5 | ⌘6 |
-| --- | --- | --- | --- | --- | --- | --- |
-| Index | Contour | Mosaic | Type | Timeline | Cadence | Assembly |
-
-Hover a Mosaic tile to highlight its series, or drag Timeline’s ruler to inspect a year. The chart mode, selected account and expanded calculations stay in place as you switch. The app opens with Index each time. Choosing a design leaves your saved plan untouched.
+Run `cargo run --locked -p retirement-app --features mosaic-preview` for an offline session with fixed example accounts and temporary edits. This build skips saved plans, Keychain and Fidelity connections.
 
 ## Build on macOS
 

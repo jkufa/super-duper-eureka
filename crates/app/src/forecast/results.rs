@@ -15,10 +15,9 @@ use retirement_core::{
 };
 
 use super::{
-    ACCENT, Forecast, INK, LINE, LOSS, MONTHS, MUTED, PALE, Print, Studio, amount_text, button,
-    choice, column,
+    ACCENT, Forecast, INK, LINE, LOSS, MONTHS, MUTED, PALE, amount_text, button, choice, column,
     data::{Holding, Period, Projection, Year},
-    date_text, grouped, label, percent, row, switch, title,
+    date_text, dot, grouped, label, percent, row, switch, title,
 };
 
 const PAGE: usize = 40;
@@ -38,8 +37,7 @@ struct Detail {
 struct Step {
     account_id: String,
     name: String,
-    index: usize,
-    print: Print,
+    color: u32,
     calculation: String,
     amounts: Period,
     deposits: Vec<(String, String, f64)>,
@@ -100,7 +98,7 @@ impl Results {
         )
     }
 
-    pub fn render(&self, data: &Projection, studio: Studio, cx: &Context<Forecast>) -> Div {
+    pub fn render(&self, data: &Projection, cx: &Context<Forecast>) -> Div {
         let first = self.page * PAGE;
         let last = (first + PAGE).min(data.years.len());
         column()
@@ -142,7 +140,7 @@ impl Results {
             .children(
                 data.years[first..last]
                     .iter()
-                    .map(|year| self.year(data, year, studio, cx)),
+                    .map(|year| self.year(data, year, cx)),
             )
     }
 
@@ -184,7 +182,7 @@ impl Results {
             )
     }
 
-    fn year(&self, data: &Projection, year: &Year, studio: Studio, cx: &Context<Forecast>) -> Div {
+    fn year(&self, data: &Projection, year: &Year, cx: &Context<Forecast>) -> Div {
         let number = year.year;
         let open = self.expanded.contains(&number);
         let period = data.timeline(self.band).period(year.months.clone());
@@ -213,21 +211,11 @@ impl Results {
                     .children(figures(&period, false)),
             )
             .when(open, |table| {
-                table.children(
-                    year.months
-                        .clone()
-                        .map(|month| self.month(data, month, studio, cx)),
-                )
+                table.children(year.months.clone().map(|month| self.month(data, month, cx)))
             })
     }
 
-    fn month(
-        &self,
-        data: &Projection,
-        index: usize,
-        studio: Studio,
-        cx: &Context<Forecast>,
-    ) -> Div {
+    fn month(&self, data: &Projection, index: usize, cx: &Context<Forecast>) -> Div {
         let timeline = data.timeline(self.band);
         let current = timeline.months[index];
         let name = MONTHS[current.month() as usize - 1];
@@ -262,7 +250,7 @@ impl Results {
             )
             .when_some(
                 self.detail.as_ref().filter(|detail| detail.month == index),
-                |table, detail| table.child(detail.render(studio)),
+                |table, detail| table.child(detail.render()),
             )
     }
 }
@@ -319,7 +307,7 @@ fn figures(amounts: &Period, cents: bool) -> [Div; 4] {
 }
 
 impl Detail {
-    fn render(&self, studio: Studio) -> impl IntoElement + use<> {
+    fn render(&self) -> impl IntoElement + use<> {
         let view = column()
             .id("forecast-calculation")
             .test_support()
@@ -329,7 +317,7 @@ impl Detail {
             .text_size(px(12.))
             .bg(rgb(crate::design::SELECTED));
         match &self.steps {
-            Ok(steps) => view.children(steps.iter().map(|step| step.render(studio))),
+            Ok(steps) => view.children(steps.iter().map(Step::render)),
             Err(message) => view
                 .role(Role::Alert)
                 .aria_label(message.to_owned())
@@ -390,8 +378,7 @@ impl Step {
         Ok(Self {
             account_id: account.id().as_str().to_owned(),
             name: account.name().to_owned(),
-            index: holding.index,
-            print: holding.print,
+            color: holding.color(),
             calculation,
             amounts: Period {
                 opening: step.balance_start(),
@@ -403,7 +390,7 @@ impl Step {
         })
     }
 
-    fn render(&self, studio: Studio) -> impl IntoElement + use<> {
+    fn render(&self) -> impl IntoElement + use<> {
         let deposits = self
             .deposits
             .iter()
@@ -427,7 +414,7 @@ impl Step {
             .child(
                 row()
                     .gap(px(8.))
-                    .child(studio.swatch(studio.color(self.index), self.print))
+                    .child(dot(self.color))
                     .child(
                         div()
                             .truncate()

@@ -1,4 +1,4 @@
-use crate::{design::Studio, planner::Planner};
+use crate::planner::Planner;
 use gpui_kit::{AppContext, base::Root, px, size, test::TestWindowExt};
 use retirement_core::date::CalendarDate;
 use retirement_sync::{AccountReport, RemoteAccount};
@@ -44,7 +44,6 @@ pub fn run() -> gpui_kit::Result<()> {
     };
     let handle = cx.open_window(dimensions, |w, cx| {
         let planner = cx.new(|cx| Planner::new(date(), w, cx));
-        Planner::bind_designs(&planner, cx);
         app = Some(planner.clone());
         cx.new(|cx| Root::new(planner, w, cx))
     })?;
@@ -56,37 +55,6 @@ pub fn run() -> gpui_kit::Result<()> {
         output
     };
     std::fs::create_dir_all(&output)?;
-    if std::env::args().any(|arg| arg == "--designs") {
-        let output = output.join("designs");
-        std::fs::create_dir_all(&output)?;
-        for screen in ["welcome", "portfolio"] {
-            if screen == "portfolio" {
-                cx.update_window(handle.into(), |_, window, cx| window.click("example", cx))?;
-            }
-            for studio in Studio::ALL {
-                cx.update_window(handle.into(), |_, window, cx| {
-                    window.render_frame(cx);
-                    if screen == "portfolio" {
-                        window.hover("forecast-total", cx);
-                    }
-                })?;
-                cx.run_until_parked();
-                cx.capture_screenshot(handle.into())?
-                    .save(output.join(format!("{}-{screen}.png", studio.name())))?;
-                cx.update_window(handle.into(), |_, window, cx| {
-                    window.click("next-design", cx)
-                })?;
-                cx.run_until_parked();
-            }
-        }
-        cx.update_window(handle.into(), |_, window, cx| {
-            window.click("design-picker", cx)
-        })?;
-        cx.run_until_parked();
-        cx.capture_screenshot(handle.into())?
-            .save(output.join("picker.png"))?;
-        return Ok(());
-    }
     for (screen, button) in [
         ("welcome", None),
         ("portfolio", Some("example")),
