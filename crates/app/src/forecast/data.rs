@@ -6,7 +6,7 @@ use retirement_core::{
     schedule::Bucket,
 };
 
-use super::account_color;
+use super::{Print, Studio};
 
 pub(super) struct Projection {
     pub scenario: Rc<Scenario>,
@@ -22,14 +22,15 @@ pub(super) struct Projection {
 pub(super) struct Holding {
     /// Position in the original scenario, including excluded accounts.
     pub index: usize,
+    pub print: Print,
     pub rate: f64,
     /// Today's rolled balance followed by the close of each projected month.
     pub balances: Rc<[f64]>,
 }
 
 impl Holding {
-    pub fn color(&self) -> u32 {
-        account_color(self.index)
+    pub fn color(&self, studio: Studio) -> u32 {
+        studio.color(self.index)
     }
 }
 
@@ -101,17 +102,20 @@ impl Projection {
         let bands = output.bands();
         let base = bands.baseline();
         let total = base.total();
+        let prints = Print::accounts(scenario.accounts().iter().map(Account::included));
         let accounts: Vec<_> = base
             .accounts()
             .iter()
+            .zip(prints)
             .enumerate()
-            .filter(|(index, account)| {
+            .filter(|(index, (account, _))| {
                 selected.map_or(account.included(), |chosen| *index == chosen)
             })
-            .map(|(index, account)| {
+            .map(|(index, (account, print))| {
                 let series = account.series();
                 Holding {
                     index,
+                    print,
                     rate: account.annual_rate(),
                     balances: std::iter::once(series.start_balance())
                         .chain(series.monthly().iter().map(|row| row.balance()))

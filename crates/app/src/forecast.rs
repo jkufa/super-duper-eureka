@@ -1,7 +1,14 @@
-use crate::design::{ACCENT, INK, LINE, LOSS, MUTED, PALE, PAPER, SERIES};
+mod assembly;
 mod chart;
+mod contour;
 mod data;
 mod results;
+mod ruler;
+
+use crate::design::{ACCENT, INK, LINE, LOSS, MUTED, PALE, PAPER, Print, Studio};
+pub(crate) use assembly::Assembly;
+pub(crate) use contour::Contours;
+pub(crate) use ruler::horizon;
 
 #[cfg(test)]
 mod tests;
@@ -25,10 +32,6 @@ use results::Results;
 const MONTHS: [&str; 12] = [
     "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
 ];
-
-pub fn account_color(index: usize) -> u32 {
-    SERIES[index % SERIES.len()]
-}
 
 pub fn money(amount: f64) -> String {
     grouped(amount, 0)
@@ -113,10 +116,6 @@ fn panel() -> Div {
         .border_color(rgb(LINE))
 }
 
-fn dot(color: u32) -> Div {
-    div().flex_none().size(px(9.)).bg(rgb(color))
-}
-
 fn button(id: impl Into<ElementId>) -> Stateful<Div> {
     row()
         .id(id)
@@ -158,23 +157,34 @@ pub struct Forecast {
     projection: Rc<Projection>,
     chart: Entity<Chart>,
     results: Results,
+    ruler: ruler::Ruler,
 }
 
 impl Forecast {
     pub fn build(
         scenario: Rc<Scenario>,
         account_id: Option<&str>,
+        studio: Studio,
         cx: &mut App,
     ) -> Result<Entity<Self>, String> {
         let projection = Rc::new(Projection::new(scenario, account_id)?);
         Ok(cx.new(|cx| Self {
-            chart: cx.new(|_| Chart::new(Rc::clone(&projection))),
+            chart: cx.new(|_| Chart::new(Rc::clone(&projection), studio)),
+            ruler: ruler::Ruler::new(&projection, cx),
             projection,
             results: Results::default(),
         }))
     }
 
-    fn summary(&self) -> Div {
+    pub fn choose_design(&mut self, studio: Studio, cx: &mut Context<Self>) {
+        self.chart.update(cx, |chart, cx| {
+            chart.choose_design(studio);
+            cx.notify();
+        });
+        cx.notify();
+    }
+
+    fn summary(&self, studio: Studio) -> Div {
         let data = &self.projection;
         let totals = data.baseline.period(0..data.baseline.months.len());
         let estimated = data.accounts.iter().any(|account| data.estimated(account));
@@ -187,7 +197,11 @@ impl Forecast {
             .border_t_1()
             .border_color(rgb(LINE))
             .border_b_1()
-            .py(px(20.))
+            .py(px(match studio {
+                Studio::Contour => 16.,
+                Studio::Mosaic => 15.,
+                _ => 20.,
+            }))
             .gap(px(24.))
             .children(
                 [
@@ -220,7 +234,8 @@ impl Forecast {
             )
     }
 
-    fn breakdown(&self) -> Div {
+    fn breakdown(&self, studio: Studio) -> Div {
+        let dense = matches!(studio, Studio::Mosaic | Studio::Contour);
         let data = &self.projection;
         let total = data.baseline.closing();
         let cell = || div().flex_1().min_w_0().text_right().truncate();
@@ -230,8 +245,8 @@ impl Forecast {
             .child(title().child("Account breakdown"))
             .child(
                 row()
-                    .pt(px(16.))
-                    .pb(px(9.))
+                    .pt(px(if dense { 10. } else { 16. }))
+                    .pb(px(if dense { 7. } else { 9. }))
                     .text_color(rgb(MUTED))
                     .text_size(px(12.))
                     .child(name().child("Account"))
@@ -267,21 +282,23 @@ impl Forecast {
                     .aria_label(description)
                     .border_t_1()
                     .border_color(rgb(LINE))
-                    .py(px(12.))
+                    .py(px(if dense { 8. } else { 12. }))
                     .child(
-                        name().child(dot(holding.color())).child(
-                            column()
-                                .min_w_0()
-                                .child(
-                                    div()
-                                        .truncate()
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .child(account.name().to_owned()),
-                                )
-                                .when_some(estimate, |col, estimate| {
-                                    col.child(label().truncate().child(estimate))
-                                }),
-                        ),
+                        name()
+                            .child(studio.swatch(holding.color(studio), holding.print))
+                            .child(
+                                column()
+                                    .min_w_0()
+                                    .child(
+                                        div()
+                                            .truncate()
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .child(account.name().to_owned()),
+                                    )
+                                    .when_some(estimate, |col, estimate| {
+                                        col.child(label().truncate().child(estimate))
+                                    }),
+                            ),
                     )
                     .child(cell().child(amount_text(holding.balances[0])))
                     .child(cell().child(percent(holding.rate)))
@@ -294,10 +311,13 @@ impl Forecast {
                             .when_some(share, |cell, fraction| {
                                 cell.child(
                                     div().w(px(58.)).h(px(5.)).bg(rgb(PALE)).child(
-                                        div()
-                                            .h_full()
-                                            .w(gpui_kit::relative(fraction as f32))
-                                            .bg(rgb(holding.color())),
+                                        if studio == Studio::Cadence {
+                                            holding.print.swatch()
+                                        } else {
+                                            div().bg(rgb(holding.color(studio)))
+                                        }
+                                        .h_full()
+                                        .w(gpui_kit::relative(fraction as f32)),
                                     ),
                                 )
                             })
@@ -352,7 +372,8 @@ fn metric(name: &'static str, amount: String, color: u32, help: Option<Div>) -> 
 }
 
 impl Render for Forecast {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let studio = self.chart.read(cx).studio;
         let data = &self.projection;
         column()
             .id("forecast")
@@ -360,7 +381,11 @@ impl Render for Forecast {
             .tab_group()
             .w_full()
             .flex_none()
-            .gap(px(28.))
+            .gap(px(match studio {
+                Studio::Contour => 22.,
+                Studio::Mosaic => 20.,
+                _ => 28.,
+            }))
             .text_size(px(13.))
             .line_height(px(19.))
             .font_features(FontFeatures(Arc::new(vec![("tnum".into(), 1)])))
@@ -380,11 +405,14 @@ impl Render for Forecast {
                 view.child(
                     column()
                         .flex_none()
+                        .when(studio == Studio::Timeline, |view| {
+                            view.child(self.ruler.render(data, window, cx))
+                        })
                         .child(self.chart.clone())
-                        .child(self.summary()),
+                        .child(self.summary(studio)),
                 )
-                .when(data.portfolio, |view| view.child(self.breakdown()))
-                .child(self.results.render(data, cx))
+                .when(data.portfolio, |view| view.child(self.breakdown(studio)))
+                .child(self.results.render(data, studio, cx))
             })
     }
 }

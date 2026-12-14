@@ -9,6 +9,7 @@ The app saves one plan. New plans end on January 1 of the current year plus 30. 
 - Add a manual account with a date and balance, set its category, override its annual return or exclude it from the portfolio. Excluded accounts keep their own forecast.
 - Add one-time, monthly or annual deposits. Choose a fixed amount or a percentage of a specified pay basis. Recurring rules can grow from a fixed start date. Pause a rule to keep it for later.
 - Compare accounts, growth and return ranges. For more than six accounts the chart groups all but the first five. The breakdown keeps every account. Select an account, expand a year, then open a month to inspect the calculation for the selected return band.
+- The [design picker](../../README.md#try-the-designs) switches between seven native views of the active plan. Selection lasts for the session.
 - The example plan runs in memory. Exit it to restore the original plan.
 
 The app validates a candidate through core before saving, writes a private temporary file, and renames it over the previous file. A lock prevents concurrent writers. Close the app before backing up or restoring `~/Library/Application Support/Retirement Planner/plan.json`. Treat the copy as sensitive. It contains balances, dates, rules, connection references and salary. The local Keychain stores credentials separately. The app strips its link metadata before calling core. Keep JSON logs free of credentials, portal links and account data.
@@ -26,3 +27,5 @@ Follow [setup](../../README.md#start-a-plan). See the [sync contract](../../crat
 ## Verification
 
 `just check` covers engine parity fixtures, app interactions, local persistence and a loopback SnapTrade service. `just screens` renders synthetic examples through Metal. Use `cargo run --locked -p retirement-app --features screens -- --screens --compact` for the minimum window size. Both capture paths include a chart hover and use the [shared visual settings](../../crates/app/src/design.rs). The normal tests use neither live brokerage credentials nor a user's Keychain. For a live smoke test, authorize, import one account, compare net value and fetch date, then reopen the app and refresh. A retry must preserve contributions and avoid creating a second copy.
+
+To exercise the sidebar arrows and capture all seven designs in the same window, run `cargo run --locked -p retirement-app --features screens -- --screens --designs`. Add `--compact` for the minimum window size.

@@ -1,10 +1,13 @@
 use crate::design::{ACCENT, INK, LINE, MUTED, PAPER, SELECTED, WARN};
+use crate::design::{ChooseDesign, Print, Studio, VERMILION, mosaic};
+use gpui_kit::component::menu::DropdownMenu;
 mod fidelity;
 mod portfolio;
+mod welcome;
 
 use crate::{
     editor::Edit,
-    forecast::{account_color, money},
+    forecast::money,
     planner::{Change, Overlay, Planner},
 };
 use gpui_kit::component::{
@@ -88,18 +91,23 @@ fn page_header() -> Div {
         .border_color(rgb(LINE))
 }
 
-fn brand() -> Div {
+fn brand(studio: Studio) -> Div {
+    let mark = match studio {
+        Studio::Mosaic => mosaic::tile(INK,mosaic::Motif::Rotor).size(px(26.)).into_any_element(),
+        Studio::Cadence => Icon::default()
+                .data(br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M0 22 9 2H12L3 22ZM5 22 14 2H18L9 22ZM11 22 20 2H24L15 22Z"/></svg>"#)
+                .text_color(rgb(VERMILION)).size(px(24.)).into_any_element(),
+        _ => Icon::default()
+                .data(br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M0 22V14L6 10V22ZM9 22V10L15 6V22ZM18 22V6L24 2V22Z"/></svg>"#)
+                .size(px(24.)).into_any_element(),
+    };
     row()
         .h(px(HEADER_HEIGHT))
         .flex_none()
         .px(px(22.))
         .border_b_1()
         .border_color(rgb(LINE))
-        .child(
-            Icon::default()
-                .data(br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M0 22V14L6 10V22ZM9 22V10L15 6V22ZM18 22V6L24 2V22Z"/></svg>"#)
-                .size(px(24.)),
-        )
+        .child(mark)
         .child(label().text_size(px(16.)).child("Retirement Planner"))
 }
 
@@ -119,7 +127,65 @@ fn navigation(id: &'static str, icon: IconName, text: &'static str, selected: bo
 }
 
 impl Planner {
+    fn design_picker(&self, cx: &Context<Self>) -> Div {
+        let studio = self.studio;
+        let picker = Button::new("design-picker")
+            .small()
+            .ghost()
+            .accessibility_label(format!("Design, {}", studio.name()))
+            .child(
+                row()
+                    .gap(px(6.))
+                    .child(label().child(studio.name()))
+                    .child(Icon::new(IconName::ChevronDown).size(px(13.))),
+            )
+            .dropdown_menu_with_anchor(gpui_kit::Anchor::BottomLeft, move |menu, _, _| {
+                Studio::ALL
+                    .into_iter()
+                    .fold(menu.min_w(px(180.)), |menu, design| {
+                        menu.menu_with_check(
+                            design.name(),
+                            design == studio,
+                            Box::new(ChooseDesign(design)),
+                        )
+                    })
+            });
+        let step = |id, title: &'static str, icon, delta| {
+            let next = studio.adjacent(delta);
+            Button::new(id)
+                .small()
+                .ghost()
+                .icon(icon)
+                .accessibility_label(format!("{title}, {}", next.name()))
+                .tooltip(title)
+                .on_click(cx.listener(move |app, _, _, cx| app.choose_design(next, cx)))
+        };
+        row()
+            .border_t_1()
+            .border_color(rgb(LINE))
+            .px(px(16.))
+            .h(px(50.))
+            .flex_none()
+            .gap(px(4.))
+            .child(muted().pl(px(4.)).child("Design"))
+            .child(picker)
+            .child(div().flex_1())
+            .child(step(
+                "previous-design",
+                "Previous design",
+                IconName::ChevronLeft,
+                -1,
+            ))
+            .child(step(
+                "next-design",
+                "Next design",
+                IconName::ChevronRight,
+                1,
+            ))
+    }
+
     fn sidebar(&self, cx: &Context<Self>) -> Div {
+        let prints = Print::accounts(self.plan.accounts.iter().map(|a| a.included));
         let overview = self.selected.is_none() && !self.show_connections;
         col()
             .flex_none()
@@ -129,7 +195,7 @@ impl Planner {
             .border_r_1()
             .border_color(rgb(LINE))
             .gap(px(0.))
-            .child(brand())
+            .child(brand(self.studio))
             .child(
                 col().p(px(12.)).child(
                     navigation(
@@ -171,58 +237,76 @@ impl Planner {
                     .when(self.plan.accounts.is_empty(), |list| {
                         list.child(muted().px(px(10.)).child("No accounts yet"))
                     })
-                    .children(self.plan.accounts.iter().enumerate().map(|(i, a)| {
-                        let id = a.id.to_owned();
-                        let balance = money(a.balance);
-                        let selected =
-                            self.selected.as_ref() == Some(&id) && !self.show_connections;
-                        let state = if !a.included {
-                            "Excluded"
-                        } else if a.balance_as_of != self.date.to_string() {
-                            "Estimated"
-                        } else if a.link.is_some() {
-                            "Fidelity"
-                        } else {
-                            a.category()
-                        };
-                        Button::new(SharedString::from(format!("select-{id}")))
-                            .ghost()
-                            .accessibility_label(format!("{}, {state}, {balance}", a.name))
-                            .h(px(54.))
-                            .w_full()
-                            .when(selected, |b| b.bg(rgb(SELECTED)))
-                            .child(
-                                row()
-                                    .w_full()
-                                    .items_start()
-                                    .gap(px(9.))
-                                    .child(div().flex_none().mt(px(6.)).size(px(8.)).bg(rgb(
-                                        if a.included {
-                                            account_color(i)
-                                        } else {
-                                            0xb0b0b0
-                                        },
-                                    )))
-                                    .child(
-                                        col()
-                                            .gap(px(1.))
-                                            .flex_1()
-                                            .min_w_0()
-                                            .child(
-                                                div()
-                                                    .truncate()
-                                                    .text_size(px(13.))
-                                                    .font_weight(FontWeight::MEDIUM)
-                                                    .child(a.name.to_owned()),
+                    .children(self.plan.accounts.iter().zip(prints).enumerate().map(
+                        |(i, (a, print))| {
+                            let id = a.id.to_owned();
+                            let balance = money(a.balance);
+                            let selected =
+                                self.selected.as_ref() == Some(&id) && !self.show_connections;
+                            let state = if !a.included {
+                                "Excluded"
+                            } else if a.balance_as_of != self.date.to_string() {
+                                "Estimated"
+                            } else if a.link.is_some() {
+                                "Fidelity"
+                            } else {
+                                a.category()
+                            };
+                            Button::new(SharedString::from(format!("select-{id}")))
+                                .ghost()
+                                .accessibility_label(format!("{}, {state}, {balance}", a.name))
+                                .h(px(54.))
+                                .w_full()
+                                .when(selected, |b| b.bg(rgb(SELECTED)))
+                                .child(
+                                    row()
+                                        .w_full()
+                                        .items_start()
+                                        .gap(px(9.))
+                                        .child(match self.studio {
+                                            Studio::Cadence => print
+                                                .swatch()
+                                                .w(px(14.))
+                                                .mt(px(4.))
+                                                .when(!a.included, |mark| mark.opacity(0.4)),
+                                            Studio::Mosaic => mosaic::swatch(
+                                                if a.included {
+                                                    self.studio.color(i)
+                                                } else {
+                                                    0xb0b0b0
+                                                },
+                                                16.,
                                             )
-                                            .child(muted().text_size(px(12.)).child(state)),
-                                    )
-                                    .child(div().text_size(px(13.)).child(balance)),
-                            )
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.select(Some(id.to_owned()), cx)
-                            }))
-                    })),
+                                            .mt(px(2.)),
+                                            _ => div().flex_none().mt(px(6.)).size(px(8.)).bg(rgb(
+                                                if a.included {
+                                                    self.studio.color(i)
+                                                } else {
+                                                    0xb0b0b0
+                                                },
+                                            )),
+                                        })
+                                        .child(
+                                            col()
+                                                .gap(px(1.))
+                                                .flex_1()
+                                                .min_w_0()
+                                                .child(
+                                                    div()
+                                                        .truncate()
+                                                        .text_size(px(13.))
+                                                        .font_weight(FontWeight::MEDIUM)
+                                                        .child(a.name.to_owned()),
+                                                )
+                                                .child(muted().text_size(px(12.)).child(state)),
+                                        )
+                                        .child(div().text_size(px(13.)).child(balance)),
+                                )
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.select(Some(id.to_owned()), cx)
+                                }))
+                        },
+                    )),
             )
             .when(self.original.is_some(), |side| {
                 side.child(
@@ -305,6 +389,7 @@ impl Planner {
                         )
                     }),
             )
+            .child(self.design_picker(cx))
     }
 
     fn confirmation(
@@ -374,7 +459,7 @@ impl Planner {
             .focus_trap("confirmation", focus)
     }
 
-    fn content(&self, cx: &Context<Self>) -> Div {
+    fn content(&self, window: &Window, cx: &Context<Self>) -> Div {
         col()
             .w_full()
             .px(px(GUTTER))
@@ -391,7 +476,7 @@ impl Planner {
                 if self.show_connections {
                     page.child(self.fidelity(cx))
                 } else if self.plan.accounts.is_empty() && self.original.is_none() {
-                    page.child(self.welcome(cx))
+                    page.child(self.welcome(window, cx))
                 } else {
                     page.child(self.portfolio(cx))
                 }
@@ -400,7 +485,7 @@ impl Planner {
 }
 
 impl Render for Planner {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let base = div()
             .relative()
             .size_full()
@@ -427,7 +512,7 @@ impl Render for Planner {
                     .h_full()
                     .overflow_y_scroll()
                     .track_scroll(&self.scroll)
-                    .child(self.content(cx))
+                    .child(self.content(window, cx))
                     .vertical_scrollbar(&self.scroll),
             )
             .when_some(self.overlay.as_ref(), |base, overlay| {

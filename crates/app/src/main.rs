@@ -1,3 +1,5 @@
+extern crate gpui_kit as gpui;
+
 mod connections;
 mod design;
 mod editor;
@@ -14,6 +16,7 @@ use gpui_kit::{
     prelude::*, px, size,
 };
 
+use design::{ChooseDesign, Studio};
 use planner::Planner;
 
 gpui_kit::actions!(planner, [Quit]);
@@ -31,8 +34,13 @@ fn main() -> gpui_kit::Result<()> {
                 KeyBinding::new("cmd-q", Quit, None),
                 KeyBinding::new("cmd-w", Quit, None),
             ]);
-            cx.set_menus([Menu::new("Retirement Planner")
-                .items([MenuItem::action("Quit Retirement Planner", Quit)])]);
+            cx.set_menus([
+                Menu::new("Retirement Planner")
+                    .items([MenuItem::action("Quit Retirement Planner", Quit)]),
+                Menu::new("Design").items(
+                    Studio::ALL.map(|studio| MenuItem::action(studio.name(), ChooseDesign(studio))),
+                ),
+            ]);
             cx.on_window_closed(|cx, _| {
                 if cx.windows().is_empty() {
                     cx.quit();
@@ -55,6 +63,7 @@ fn main() -> gpui_kit::Result<()> {
             });
             gpui_kit::open_window(options, cx, move |window, cx| {
                 let planner = cx.new(|cx| Planner::start(stored, window, cx));
+                Planner::bind_designs(&planner, cx);
                 let quit = planner.downgrade();
                 cx.on_action(move |_: &Quit, cx: &mut App| {
                     if quit.update(cx, Planner::can_quit).unwrap_or(true) {
