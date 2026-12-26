@@ -1,18 +1,20 @@
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     time::{Duration, Instant},
 };
 
 use gpui_kit::{
     Context, Entity, Subscription, Task, Window, component::input::InputState, prelude::*,
 };
+use jiff::tz::TimeZone;
+use retirement_core::date::CalendarDate;
 use retirement_sync::{
     AccountReport, Credentials, Error, RemoteAccount, Repair, account_report, delete_credentials,
     load_credentials, portal_url, save_credentials,
 };
 
 use crate::{
-    model::{Account, Plan},
+    model::{Account, Plan, fetch_day},
     planner::Planner,
 };
 
@@ -68,6 +70,8 @@ pub struct Connections {
     next: Option<Instant>,
     /// No automatic check runs before this.
     blocked_until: Option<Instant>,
+    /// Fingerprints by account ID from every report, kept until the plan can save them.
+    identities: BTreeMap<String, String>,
     pending: bool,
     portal: Option<Portal>,
     _activation: Subscription,
@@ -92,6 +96,7 @@ impl Connections {
             mapping: None,
             next: None,
             blocked_until: None,
+            identities: BTreeMap::new(),
             pending: false,
             portal: None,
             _activation: cx.observe_window_activation(window, |planner, window, cx| {
@@ -136,6 +141,17 @@ impl Connections {
                 .map(str::to_owned)
                 .collect(),
         }
+    }
+
+    /// Dates fetched balances like [`Plan::localize`]. Returns whether any date changed.
+    pub fn localize(&mut self, zone: &TimeZone, today: CalendarDate) -> bool {
+        let before = self.report.available.clone();
+        for remote in &mut self.report.available {
+            if let Some(day) = fetch_day(&remote.received_at, zone, today) {
+                remote.as_of = day;
+            }
+        }
+        self.report.available != before
     }
 
     fn awaiting_portal(&self) -> bool {
@@ -375,6 +391,7 @@ impl Planner {
         sync.mapping = None;
         sync.portal
             .take_if(|portal| !portal.open(Instant::now()) || portal.sign_in.delivered(&report));
+        sync.identities.extend(report.identities());
         let blocked = report.unavailable.iter().any(|a| blocks_retry(a.reason));
         sync.report = report;
         sync.pending = true;
@@ -417,6 +434,7 @@ impl Planner {
         }
         self.check_date(cx);
         let mut next = self.plan.clone();
+        next.identify(&self.connections.identities);
         let missing = next.refresh(&self.connections.report);
         if next.has_duplicate_links() {
             self.connections.warning = Some(
@@ -433,7 +451,7 @@ impl Planner {
         }
         self.connections.pending = next != self.plan;
         if self.connections.pending {
-            self.commit(next, cx);
+            self.commit_refresh(next, cx);
         }
         cx.notify();
     }

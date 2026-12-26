@@ -81,6 +81,12 @@ impl Change {
     }
 }
 
+#[derive(PartialEq)]
+enum Origin {
+    Edit,
+    Refresh,
+}
+
 /// A plan on its way to disk. Whoever finishes it first writes it, and anyone else waits.
 struct Write {
     store: Arc<Store>,
@@ -253,6 +259,10 @@ impl Planner {
     }
 
     pub fn advance_date(&mut self, now: CalendarDate, cx: &mut Context<Self>) {
+        let zone = jiff::tz::TimeZone::try_system();
+        if zone.is_ok_and(|zone| self.connections.localize(&zone, now)) {
+            cx.notify();
+        }
         let mut plan = self.plan.clone();
         localize(&mut plan, now);
         if now != self.date || plan != self.plan {
@@ -291,6 +301,7 @@ impl Planner {
             self.original = Some(std::mem::replace(&mut self.plan, Plan::example(self.date)));
         }
         self.select(None, cx);
+        self.apply_pending(cx);
     }
 
     fn project(
@@ -434,7 +445,16 @@ impl Planner {
         self.commit(next, cx);
     }
 
-    pub fn commit(&mut self, mut next: Plan, cx: &mut Context<Self>) {
+    pub fn commit(&mut self, next: Plan, cx: &mut Context<Self>) {
+        self.save(next, Origin::Edit, cx);
+    }
+
+    /// Fetched balances are saved even if the projection had already ended.
+    pub fn commit_refresh(&mut self, next: Plan, cx: &mut Context<Self>) {
+        self.save(next, Origin::Refresh, cx);
+    }
+
+    fn save(&mut self, mut next: Plan, origin: Origin, cx: &mut Context<Self>) {
         if self.saving.is_some() {
             return;
         }
@@ -462,14 +482,14 @@ impl Planner {
                     .iter()
                     .all(|remote| next.linked(remote).is_some())
         });
-        let forecast = match self.project(&next, selected.as_deref(), cx) {
-            Ok(view) => view,
-            Err(e) => {
-                self.error = Some(e);
-                cx.notify();
-                return;
-            }
-        };
+        let forecast = self.project(&next, selected.as_deref(), cx);
+        if let Err(e) = &forecast
+            && (origin == Origin::Edit || self.plan.scenario(self.date).is_ok())
+        {
+            self.error = Some(e.to_owned());
+            cx.notify();
+            return;
+        }
         let projected_on = self.date;
         let apply = move |this: &mut Self, plan: Plan, cx: &mut Context<Self>| {
             this.error = None;
@@ -482,10 +502,9 @@ impl Planner {
             }
             this.selected = selected;
             this.plan = plan;
-            if this.date != projected_on {
-                this.reload(cx);
-            } else {
-                this.forecast = forecast;
+            match forecast {
+                Ok(view) if this.date == projected_on => this.forecast = view,
+                Ok(_) | Err(_) => this.reload(cx),
             }
             this.apply_pending(cx);
             cx.notify();
@@ -601,6 +620,54 @@ mod tests {
         let persisted = store.read(today()).unwrap();
         assert_eq!(persisted.accounts[0].balance, 725.);
         assert_eq!(persisted.accounts[0].balance_as_of, today().to_string());
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn a_refresh_is_saved_after_the_projection_has_ended(cx: &mut TestAppContext) {
+        cx.update(crate::design::init);
+        let folder = env::temp_dir().join(crate::model::new_id());
+        let store = Arc::new(Store::at(folder.clone()).unwrap());
+        let (planner, cx) = cx.add_window_view(|w, cx| Planner::new(today(), w, cx));
+        let mut account = RemoteAccount {
+            raw_type: None,
+            id: "work".into(),
+            connection: "login".into(),
+            name: "Work".into(),
+            institution: "Fidelity".into(),
+            as_of: earlier().to_string(),
+            received_at: format!("{}T12:00:00Z", earlier()),
+            balance: 500.,
+            fingerprint: None,
+        };
+        planner.update(cx, |app, cx| {
+            app.store = Some(Arc::clone(&store));
+            app.plan.attach(&account, None).unwrap();
+            app.plan.end_date = today().to_string();
+            let mut edited = app.plan.clone();
+            edited.accounts.clear();
+            edited.interest.annual_rate = 0.05;
+            app.commit(edited, cx);
+            assert!(app.saving.is_none());
+            account.balance = 725.;
+            account.fingerprint = Some("stable".into());
+            app.received(
+                AccountReport {
+                    available: vec![account],
+                    ..Default::default()
+                },
+                cx,
+            );
+        });
+        cx.run_until_parked();
+        planner.update(cx, |app, _| {
+            assert!(app.error.is_some());
+            assert!(app.forecast.is_none());
+        });
+        let persisted = store.read(today()).unwrap();
+        assert_eq!(persisted.accounts[0].balance, 725.);
+        let link = persisted.accounts[0].link.as_ref().unwrap();
+        assert_eq!(link.fingerprint.as_deref(), Some("stable"));
         fs::remove_dir_all(folder).unwrap();
     }
 

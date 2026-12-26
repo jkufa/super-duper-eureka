@@ -220,6 +220,59 @@ fn a_replacement_found_while_the_projection_is_expired_is_matched_once_extended(
 }
 
 #[gpui_kit::test]
+fn an_identity_seen_while_the_plan_could_not_change_survives_later_reports(
+    cx: &mut TestAppContext,
+) {
+    cx.update(crate::design::init);
+    let mut old = snapshot(10_000.).available.remove(0);
+    old.fingerprint = None;
+    let mut replacement = snapshot(10_000.);
+    replacement.available[0].id = "replacement".into();
+    let identified = AccountReport {
+        unavailable: vec![UnavailableAccount {
+            fingerprint: Some("demo".into()),
+            id: old.id.clone(),
+            connection: "old-login".into(),
+            name: old.name.clone(),
+            institution: old.institution.clone(),
+            reason: retirement_sync::Error::Disabled,
+        }],
+        ..Default::default()
+    };
+    let (planner, cx) = cx.add_window_view(|window, cx| Planner::new(date(), window, cx));
+    planner.update(cx, |app, cx| {
+        app.plan.attach(&old, None).unwrap();
+        app.demo(cx);
+        app.received(identified, cx);
+        app.received(replacement, cx);
+        app.demo(cx);
+        assert_eq!(app.suggestions().count(), 0);
+        app.attach("replacement", None, cx);
+        assert_eq!(app.plan.accounts.len(), 1);
+    });
+}
+
+#[gpui_kit::test]
+fn a_time_zone_change_on_the_same_date_updates_the_fidelity_screen(cx: &mut TestAppContext) {
+    cx.update(crate::design::init);
+    let (planner, cx) = cx.add_window_view(|window, cx| Planner::new(date(), window, cx));
+    let mut report = snapshot(10_000.);
+    report.available[0].received_at = "2026-12-11T12:00:00Z".into();
+    planner.update(cx, |app, cx| {
+        app.plan.attach(&report.available[0], None).unwrap();
+        app.received(report, cx);
+        for shown in ["2026-12-09", "2026-12-14"] {
+            app.connections.report.available[0].as_of = shown.into();
+            app.advance_date(date(), cx);
+            assert_eq!(
+                app.connections.report.available[0].as_of,
+                app.plan.accounts[0].balance_as_of
+            );
+        }
+    });
+}
+
+#[gpui_kit::test]
 fn a_time_zone_change_on_the_same_date_updates_the_balance_day(cx: &mut TestAppContext) {
     cx.update(crate::design::init);
     let (planner, cx) = cx.add_window_view(|window, cx| Planner::new(date(), window, cx));

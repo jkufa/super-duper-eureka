@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use retirement_core::date::CalendarDate;
 use retirement_core::scenario::raw::{SalaryFile, ScenarioFile};
@@ -276,7 +276,7 @@ impl Plan {
 
     /// Returns the number of linked accounts without a usable fresh snapshot.
     pub fn refresh(&mut self, report: &AccountReport) -> usize {
-        self.identify(report);
+        self.identify(&report.identities());
         let mut unavailable = 0;
         for account in self.accounts.iter_mut().filter(|a| a.link.is_some()) {
             if !account.refresh(&report.available) {
@@ -299,27 +299,29 @@ impl Plan {
 
     /// Accounts whose balance is missing or older than the saved one still report who they are,
     /// so a replacement login can match.
-    fn identify(&mut self, report: &AccountReport) {
+    pub fn identify(&mut self, fingerprints: &BTreeMap<String, String>) {
         let links = self.accounts.iter_mut().filter_map(|a| a.link.as_mut());
         for link in links.filter(|link| link.fingerprint.is_none()) {
-            let available = report.available.iter().map(|a| (&a.id, &a.fingerprint));
-            let unavailable = report.unavailable.iter().map(|a| (&a.id, &a.fingerprint));
-            link.fingerprint = available
-                .chain(unavailable)
-                .find(|(id, _)| **id == link.remote_id)
-                .and_then(|(_, fingerprint)| fingerprint.to_owned());
+            link.fingerprint = fingerprints.get(&link.remote_id).cloned();
         }
     }
 
     /// Dates fetched balances by the day they were fetched in `zone`, but never after `today`.
     pub fn localize(&mut self, zone: &TimeZone, today: CalendarDate) {
         for account in &mut self.accounts {
-            if let Some(fetched) = account.link.as_ref().and_then(Link::fetched_at) {
-                let day = zone.to_datetime(fetched).date().to_string();
-                account.date_balance(day.min(today.to_string()));
+            let received_at = account.link.as_ref().map(|link| link.received_at.as_str());
+            if let Some(day) = received_at.and_then(|at| fetch_day(at, zone, today)) {
+                account.date_balance(day);
             }
         }
     }
+}
+
+/// The day of an RFC 3339 instant in `zone`, but never after `today`.
+pub fn fetch_day(received_at: &str, zone: &TimeZone, today: CalendarDate) -> Option<String> {
+    let fetched = received_at.parse::<Timestamp>().ok()?;
+    let day = zone.to_datetime(fetched).date().to_string();
+    Some(day.min(today.to_string()))
 }
 
 impl Link {

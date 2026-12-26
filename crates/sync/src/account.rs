@@ -77,6 +77,16 @@ impl AccountReport {
         self.logins.len() > self.repairs.len()
     }
 
+    /// Fingerprints by account ID, whether or not the balance is available.
+    pub fn identities(&self) -> BTreeMap<String, String> {
+        let available = self.available.iter().map(|a| (&a.id, &a.fingerprint));
+        let unavailable = self.unavailable.iter().map(|a| (&a.id, &a.fingerprint));
+        available
+            .chain(unavailable)
+            .filter_map(|(id, fingerprint)| Some((id.to_owned(), fingerprint.to_owned()?)))
+            .collect()
+    }
+
     pub(super) fn into_accounts(self) -> Result<Vec<RemoteAccount>, Error> {
         match self.unavailable.first() {
             Some(failure) => Err(failure.reason),
