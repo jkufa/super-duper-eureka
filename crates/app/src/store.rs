@@ -99,6 +99,29 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
 
     #[test]
+    fn reopens_a_saved_biweekly_payday_without_rewriting_the_plan() {
+        let folder = std::env::temp_dir().join(new_id());
+        let store = Store::at(folder.clone()).unwrap();
+        let today = CalendarDate::new(2026, 12, 14).unwrap();
+        let mut file = serde_json::to_value(Plan::example(today)).unwrap();
+        let rule = &mut file["accounts"][0]["contributions"][0];
+        rule["timing"] = serde_json::json!({"frequency": "biweekly"});
+        rule["startDate"] = "2026-12-18".into();
+        let bytes = serde_json::to_vec(&file).unwrap();
+        let path = folder.join("plan.json");
+        fs::write(&path, &bytes).unwrap();
+        let plan = store.read(today).unwrap();
+        assert_eq!(
+            plan.accounts[0].contributions[0].timing,
+            crate::model::Timing::Biweekly {}
+        );
+        assert!(plan.scenario(today).is_ok());
+        assert_eq!(serde_json::to_value(plan).unwrap(), file);
+        assert_eq!(fs::read(path).unwrap(), bytes);
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
     fn one_writer_and_private_persistent_plan() {
         let folder = std::env::temp_dir().join(new_id());
         let store = Store::at(folder.clone()).unwrap();

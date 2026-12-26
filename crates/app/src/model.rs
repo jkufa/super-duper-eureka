@@ -1,8 +1,8 @@
 use retirement_core::date::CalendarDate;
-use retirement_core::scenario::raw::ScenarioFile;
+use retirement_core::scenario::raw::{SalaryFile, ScenarioFile};
 use retirement_core::scenario::{
-    AccountKind, Compounding, ContributionType, GrowthCadence, GrowthKind, Placement, SalaryBasis,
-    Scenario,
+    AccountKind, Compounding, ContributionType, Frequency, GrowthCadence, GrowthKind, Placement,
+    SalaryBasis, Scenario,
 };
 use retirement_sync::RemoteAccount;
 use serde::{Deserialize, Serialize};
@@ -99,6 +99,9 @@ pub enum Timing {
     OneTime {
         on: String,
     },
+    Weekly {},
+    Biweekly {},
+    Semimonthly {},
     Monthly {
         #[serde(skip_serializing_if = "Option::is_none")]
         day: Option<u8>,
@@ -112,6 +115,13 @@ pub enum Timing {
         #[serde(skip_serializing_if = "Option::is_none")]
         placement: Option<Placement>,
     },
+}
+
+impl Salary {
+    pub fn validated(&self) -> Option<retirement_core::scenario::Salary> {
+        let file = SalaryFile::deserialize(serde_json::to_value(self).ok()?).ok()?;
+        retirement_core::scenario::Salary::parse(&file).ok()
+    }
 }
 
 impl Plan {
@@ -368,6 +378,30 @@ pub fn suggested_kind(remote: &RemoteAccount) -> AccountKind {
     }
 }
 
+impl Timing {
+    pub fn frequency(&self) -> Frequency {
+        match self {
+            Self::OneTime { .. } => Frequency::Once,
+            Self::Weekly {} => Frequency::Weekly,
+            Self::Biweekly {} => Frequency::Biweekly,
+            Self::Semimonthly {} => Frequency::Semimonthly,
+            Self::Monthly { .. } => Frequency::Monthly,
+            Self::Annual { .. } => Frequency::Annual,
+        }
+    }
+}
+
+pub fn basis_label(basis: SalaryBasis) -> &'static str {
+    match basis {
+        SalaryBasis::Annual => "annual salary",
+        SalaryBasis::Monthly => "monthly pay",
+        SalaryBasis::Biweekly => "biweekly pay",
+        SalaryBasis::Weekly => "weekly pay",
+        SalaryBasis::Daily => "daily pay",
+        SalaryBasis::PerContribution => "salary",
+    }
+}
+
 impl Rule {
     pub fn monthly(amount: f64, start: Option<CalendarDate>) -> Self {
         Self {
@@ -391,19 +425,18 @@ impl Rule {
         let amount = match self.contribution_type {
             ContributionType::Flat => format!("${:.2}", self.amount),
             ContributionType::SalaryPercent => {
-                let basis = match self.salary_basis.unwrap_or(SalaryBasis::Annual) {
-                    SalaryBasis::Annual => "annual salary",
-                    SalaryBasis::Monthly => "monthly pay",
-                    SalaryBasis::Biweekly => "biweekly pay",
-                    SalaryBasis::Weekly => "weekly pay",
-                    SalaryBasis::Daily => "daily pay",
-                    SalaryBasis::PerContribution => "pay per contribution",
-                };
+                let basis = basis_label(
+                    self.salary_basis
+                        .unwrap_or(self.timing.frequency().default_basis()),
+                );
                 format!("{}% of {basis}", self.amount)
             }
         };
         let frequency = match &self.timing {
             Timing::OneTime { on } => on.to_owned(),
+            Timing::Weekly {} => "Weekly".into(),
+            Timing::Biweekly {} => "Biweekly".into(),
+            Timing::Semimonthly {} => "Twice monthly".into(),
             Timing::Monthly { .. } => "Monthly".into(),
             Timing::Annual { .. } => "Annually".into(),
         };

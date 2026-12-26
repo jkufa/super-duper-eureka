@@ -63,6 +63,7 @@ pub fn run() -> gpui_kit::Result<()> {
         ("assumptions", Some("assumptions")),
         ("account", Some("editor-cancel")),
         ("rule", Some("add-rule")),
+        ("paycheck", Some("rule-salary")),
         ("fidelity", Some("editor-cancel")),
         ("import", None),
         ("customize", Some("customize-retirement")),
@@ -95,6 +96,11 @@ pub fn run() -> gpui_kit::Result<()> {
                     });
                     p.received(report, cx);
                 }),
+                "paycheck" => {
+                    window.input("12", cx);
+                    window.render_frame(cx);
+                    window.click("rule-biweekly", cx);
+                }
                 "manual" => window.click("add-account", cx),
                 _ => {}
             }

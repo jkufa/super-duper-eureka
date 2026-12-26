@@ -266,7 +266,10 @@ fn changing_a_salary_rule_to_once_removes_recurring_fields(cx: &mut TestAppConte
     });
     let mut editor = WindowTest::open(cx, edit_first_rule(&plan), &plan);
     editor.click("rule-once");
-    assert_eq!(editor.find("salary-basis").value(), Some("Annual salary"));
+    assert_eq!(
+        editor.find("salary-preview").label(),
+        Some("$5,500.00 once at base salary")
+    );
     editor.fill("rule-on", "2027-02-29");
     editor.press("enter");
     assert!(
@@ -409,15 +412,11 @@ fn preserve_the_original_end_date_and_warn_about_account_overrides(cx: &mut Test
 }
 
 #[gpui_kit::test]
-fn selecting_salary_basis_and_month_uses_the_confirmed_values(cx: &mut TestAppContext) {
+fn selecting_annual_uses_the_confirmed_month_and_full_salary(cx: &mut TestAppContext) {
     let mut plan = Plan::example(today());
     let mut editor = WindowTest::open(cx, edit_first_rule(&plan), &plan);
     editor.click("rule-salary");
     editor.fill("rule-share", "4.25");
-    editor.click("salary-basis");
-    editor.press("up");
-    editor.press("enter");
-    assert_eq!(editor.find("salary-basis").value(), Some("Daily pay"));
     editor.click("rule-annual");
     editor.click("rule-month");
     editor.press("up");
@@ -438,7 +437,7 @@ fn selecting_salary_basis_and_month_uses_the_confirmed_values(cx: &mut TestAppCo
     };
     rule.amount = 4.25;
     rule.contribution_type = ContributionType::SalaryPercent;
-    rule.salary_basis = Some(SalaryBasis::Daily);
+    rule.salary_basis = Some(SalaryBasis::PerContribution);
     assert_eq!(editor.saved(), plan);
 }
 
@@ -453,8 +452,8 @@ fn changing_frequency_back_restores_the_recurring_salary_basis(cx: &mut TestAppC
     editor.click("rule-once");
     editor.click("rule-monthly");
     assert_eq!(
-        editor.find("salary-basis").value(),
-        Some("Per contribution")
+        editor.find("salary-preview").label(),
+        Some("$550.00 per deposit · $6,600.00 per year (12 deposits at base salary)")
     );
     editor.press("enter");
     assert_eq!(editor.saved(), plan);
@@ -575,4 +574,237 @@ fn an_already_linked_import_cannot_be_submitted(cx: &mut TestAppContext) {
     });
     editor.press("enter");
     assert!(editor.events.borrow().is_empty());
+}
+
+#[gpui_kit::test]
+fn choosing_paydays_updates_the_preview_and_saves_the_first_payday(cx: &mut TestAppContext) {
+    let mut plan = Plan::example(today());
+    plan.salary.annual_base = 130_000.;
+    let mut editor = WindowTest::open(cx, edit_first_rule(&plan), &plan);
+    editor.click("rule-salary");
+    editor.fill("rule-share", "12");
+    for (button, expected) in [
+        (
+            "rule-monthly",
+            "$1,300.00 per deposit · $15,600.00 per year (12 deposits at base salary)",
+        ),
+        (
+            "rule-weekly",
+            "$300.00 per deposit · $15,600.00 per year (52 deposits at base salary)",
+        ),
+        (
+            "rule-semimonthly",
+            "$650.00 per deposit · $15,600.00 per year (24 deposits at base salary)",
+        ),
+        ("rule-annual", "$15,600.00 per year at base salary"),
+        (
+            "rule-biweekly",
+            "$600.00 per deposit · $15,600.00 per year (26 deposits at base salary)",
+        ),
+    ] {
+        editor.click(button);
+        assert_eq!(editor.find("salary-preview").label(), Some(expected));
+    }
+    editor.cx.update(|window, _| {
+        assert!(window.try_find("salary-basis").is_none());
+        assert!(window.try_find("day-first").is_none());
+    });
+    editor.click("editor-save");
+    assert!(
+        editor
+            .find("editor-error")
+            .label()
+            .unwrap()
+            .contains("first payday")
+    );
+    editor.fill("rule-start", "2027-01-08");
+    editor.press("enter");
+    let saved = editor.saved();
+    let rule = &saved.accounts[0].contributions[0];
+    assert_eq!(rule.start_date.as_deref(), Some("2027-01-08"));
+    assert_eq!(rule.timing, Timing::Biweekly {});
+    assert_eq!(rule.salary_basis, Some(SalaryBasis::PerContribution));
+    assert_eq!(rule.description(), "Biweekly · 12% of salary");
+}
+
+#[gpui_kit::test]
+fn editing_a_mismatched_salary_rule_preserves_it_until_explicitly_matched(cx: &mut TestAppContext) {
+    let mut plan = Plan::example(today());
+    plan.salary.annual_base = 130_000.;
+    let rule = &mut plan.accounts[0].contributions[0];
+    rule.amount = 12.;
+    rule.contribution_type = ContributionType::SalaryPercent;
+    rule.salary_basis = Some(SalaryBasis::Biweekly);
+    let mut editor = WindowTest::open(cx, edit_first_rule(&plan), &plan);
+    assert_eq!(
+        editor.find("salary-preview").label(),
+        Some("$600.00 per deposit · $7,200.00 per year (12 deposits at base salary)")
+    );
+    editor.click("editor-save");
+    assert_eq!(editor.saved(), plan);
+    editor.click("match-frequency");
+    assert_eq!(
+        editor.find("salary-preview").label(),
+        Some("$1,300.00 per deposit · $15,600.00 per year (12 deposits at base salary)")
+    );
+    editor.click("editor-save");
+    plan.accounts[0].contributions[0].salary_basis = Some(SalaryBasis::PerContribution);
+    assert_eq!(editor.saved(), plan);
+}
+
+#[test]
+fn payroll_schedules_round_trip_through_the_saved_plan() {
+    for (name, timing) in [
+        ("weekly", Timing::Weekly {}),
+        ("biweekly", Timing::Biweekly {}),
+        ("semimonthly", Timing::Semimonthly {}),
+    ] {
+        let mut plan = Plan::example(today());
+        let rule = &mut plan.accounts[0].contributions[0];
+        rule.start_date = Some(today().to_string());
+        rule.timing = timing;
+        let file = serde_json::to_value(&plan).unwrap();
+        assert_eq!(
+            file["accounts"][0]["contributions"][0]["timing"],
+            serde_json::json!({"frequency": name})
+        );
+        let restored: Plan = serde_json::from_value(file).unwrap();
+        assert_eq!(restored, plan);
+        let scenario = restored.scenario(today()).unwrap();
+        assert_eq!(
+            scenario.accounts()[0].contributions()[0]
+                .timing()
+                .frequency(),
+            plan.accounts[0].contributions[0].timing.frequency()
+        );
+    }
+}
+
+#[gpui_kit::test]
+fn switching_an_older_monthly_rule_to_biweekly_uses_actual_paydays(cx: &mut TestAppContext) {
+    use retirement_core::project::{Band, TraceSegment, trace_account};
+
+    let mut plan = Plan::example(today());
+    plan.salary.annual_base = 130_000.;
+    let account = &mut plan.accounts[0];
+    account.balance_includes_deposits = true;
+    account.balance_as_of = "2026-12-04".into();
+    let rule = &mut account.contributions[0];
+    rule.amount = 12.;
+    rule.contribution_type = ContributionType::SalaryPercent;
+    rule.salary_basis = Some(SalaryBasis::Biweekly);
+    rule.start_date = Some("2026-11-20".into());
+    rule.end_date = Some("2027-01-01".into());
+
+    let mut editor = WindowTest::open(cx, edit_first_rule(&plan), &plan);
+    editor.click("rule-biweekly");
+    editor.click("editor-save");
+    let saved = editor.saved();
+    let scenario = saved.scenario(today()).unwrap();
+    let trace = trace_account(&scenario, &saved.accounts[0].id, Band::Baseline).unwrap();
+    let deposits: Vec<_> = trace
+        .iter()
+        .flat_map(TraceSegment::deposits)
+        .map(|deposit| {
+            (
+                deposit.date().to_string(),
+                crate::forecast::grouped(deposit.amount(), 2),
+            )
+        })
+        .collect();
+    assert_eq!(
+        deposits,
+        [
+            ("2026-12-18".into(), "$600.00".into()),
+            ("2027-01-01".into(), "$618.00".into()),
+        ]
+    );
+}
+
+#[gpui_kit::test]
+fn returning_to_monthly_restores_an_omitted_annual_salary_basis(cx: &mut TestAppContext) {
+    let mut plan = Plan::example(today());
+    let rule = &mut plan.accounts[0].contributions[0];
+    rule.amount = 5.;
+    rule.contribution_type = ContributionType::SalaryPercent;
+    assert_eq!(rule.salary_basis, None);
+    let mut editor = WindowTest::open(cx, edit_first_rule(&plan), &plan);
+    let saved_preview =
+        Some("$5,500.00 per deposit · $66,000.00 per year (12 deposits at base salary)");
+    assert_eq!(
+        editor.find("saved-basis").label(),
+        Some("Each saved deposit uses annual salary.")
+    );
+    assert_eq!(editor.find("salary-preview").label(), saved_preview);
+    editor.click("rule-weekly");
+    assert_eq!(
+        editor.find("salary-preview").label(),
+        Some("$105.77 per deposit · $5,500.00 per year (52 deposits at base salary)")
+    );
+    editor.click("rule-monthly");
+    assert_eq!(editor.find("salary-preview").label(), saved_preview);
+    editor.click("editor-save");
+    assert_eq!(editor.saved(), plan);
+}
+
+#[gpui_kit::test]
+fn converting_a_one_time_deposit_defaults_to_the_first_day(cx: &mut TestAppContext) {
+    let mut plan = Plan::example(today());
+    plan.accounts[0].contributions[0].timing = Timing::OneTime {
+        on: today().to_string(),
+    };
+    let mut editor = WindowTest::open(cx, edit_first_rule(&plan), &plan);
+    editor.click("rule-monthly");
+    editor.click("editor-save");
+    assert_eq!(
+        editor.saved().accounts[0].contributions[0].timing,
+        Timing::Monthly {
+            day: None,
+            placement: Some(Placement::Start),
+        }
+    );
+    editor.click("rule-annual");
+    editor.click("editor-save");
+    assert_eq!(
+        editor.saved().accounts[0].contributions[0].timing,
+        Timing::Annual {
+            month: 12,
+            day: None,
+            placement: Some(Placement::Start),
+        }
+    );
+}
+
+#[gpui_kit::test]
+fn a_plan_date_error_does_not_hide_the_salary_preview(cx: &mut TestAppContext) {
+    let mut plan = Plan::example(today());
+    plan.end_date = today().to_string();
+    assert!(plan.scenario(today()).is_err());
+    let mut editor = WindowTest::open(cx, edit_first_rule(&plan), &plan);
+    editor.click("rule-salary");
+    editor.fill("rule-share", "12");
+    assert_eq!(
+        editor.find("salary-preview").label(),
+        Some("$1,100.00 per deposit · $13,200.00 per year (12 deposits at base salary)")
+    );
+}
+
+#[gpui_kit::test]
+fn salary_preview_distinguishes_zero_from_invalid_salary_settings(cx: &mut TestAppContext) {
+    let mut plan = Plan::example(today());
+    for (base, message) in [
+        (
+            0.,
+            "Set your salary in Plan assumptions to see deposit amounts.",
+        ),
+        (
+            -1.,
+            "Check your salary settings in Plan assumptions to preview deposits.",
+        ),
+    ] {
+        plan.salary.annual_base = base;
+        let mut editor = WindowTest::open(cx, edit_first_rule(&plan), &plan);
+        editor.click("rule-salary");
+        assert_eq!(editor.find("salary-preview").label(), Some(message));
+    }
 }

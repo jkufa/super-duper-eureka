@@ -11,8 +11,8 @@ use serde::{Deserialize, Serialize};
 pub use account::{Account, AccountId, AccountKind};
 pub use error::{ScenarioError, Subject};
 pub use rule::{
-    AnnualTiming, ContributionRule, ContributionType, Growth, GrowthCadence, GrowthKind,
-    MonthlyTiming, Placement, RuleId, SalaryBasis, Timing,
+    AnnualTiming, Bounds, ContributionRule, ContributionType, Frequency, Growth, GrowthCadence,
+    GrowthKind, MonthlyTiming, Paydays, Placement, RuleId, SalaryBasis, Timing,
 };
 
 use crate::date::CalendarDate;
@@ -56,6 +56,25 @@ pub struct Salary {
 }
 
 impl Salary {
+    pub fn parse(raw: &raw::SalaryFile) -> Result<Self, ScenarioError> {
+        let annual_base = raw.annual_base.get();
+        if annual_base < 0.0 {
+            return Err(ScenarioError::NegativeAmount(Subject::Scenario));
+        }
+        let annual_raise_rate = raw.annual_raise_rate.unwrap_or(0.0);
+        if !(annual_raise_rate.is_finite() && annual_raise_rate > -1.0) {
+            return Err(ScenarioError::InvalidRate(Subject::Scenario));
+        }
+        let Some(as_of) = CalendarDate::parse(&raw.as_of) else {
+            return Err(ScenarioError::InvalidDate(Subject::Scenario));
+        };
+        Ok(Self {
+            annual_base,
+            annual_raise_rate,
+            as_of,
+        })
+    }
+
     /// Dollars a year, at or above 0, true on `as_of`.
     pub fn annual_base(self) -> f64 {
         self.annual_base
@@ -109,7 +128,7 @@ impl Scenario {
         let ScenarioFile(raw) = file;
         raw.version.check()?;
         let interest = parse_interest(&raw.interest)?;
-        let salary = parse_salary(&raw.salary)?;
+        let salary = Salary::parse(&raw.salary)?;
         let Some(end_date) = CalendarDate::parse(&raw.end_date) else {
             return Err(ScenarioError::InvalidDate(Subject::Scenario));
         };
@@ -143,25 +162,6 @@ fn parse_interest(raw: &raw::InterestFile) -> Result<Interest, ScenarioError> {
         annual_rate: raw.annual_rate,
         variance,
         compounding: raw.compounding.unwrap_or(Compounding::Monthly),
-    })
-}
-
-fn parse_salary(raw: &raw::SalaryFile) -> Result<Salary, ScenarioError> {
-    let annual_base = raw.annual_base.get();
-    if annual_base < 0.0 {
-        return Err(ScenarioError::NegativeAmount(Subject::Scenario));
-    }
-    let annual_raise_rate = raw.annual_raise_rate.unwrap_or(0.0);
-    if !(annual_raise_rate.is_finite() && annual_raise_rate > -1.0) {
-        return Err(ScenarioError::InvalidRate(Subject::Scenario));
-    }
-    let Some(as_of) = CalendarDate::parse(&raw.as_of) else {
-        return Err(ScenarioError::InvalidDate(Subject::Scenario));
-    };
-    Ok(Salary {
-        annual_base,
-        annual_raise_rate,
-        as_of,
     })
 }
 

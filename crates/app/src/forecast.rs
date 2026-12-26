@@ -34,7 +34,7 @@ pub fn money(amount: f64) -> String {
     grouped(amount, 0)
 }
 
-fn grouped(amount: f64, precision: usize) -> String {
+pub(crate) fn grouped(amount: f64, precision: usize) -> String {
     if !amount.is_finite() {
         return "—".into();
     }

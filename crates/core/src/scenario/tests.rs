@@ -967,3 +967,38 @@ fn reported_balances_only_skip_deposits_on_the_as_of_date_when_explicit() {
     input["accounts"][0]["balanceIncludesDeposits"] = Value::Null;
     assert!(ScenarioFile::deserialize(&input).is_err());
 }
+
+#[test]
+fn payroll_schedules_reject_custom_days_and_require_an_anchor_for_week_intervals() {
+    for (name, frequency) in [
+        ("weekly", super::Frequency::Weekly),
+        ("biweekly", super::Frequency::Biweekly),
+        ("semimonthly", super::Frequency::Semimonthly),
+    ] {
+        let mut file = valid_file();
+        let rule = &mut file["accounts"][0]["contributions"][0];
+        remove(rule, "salaryBasis");
+        rule["timing"] = json!({"frequency":name});
+        let unanchored = read(file.clone()).unwrap();
+        if frequency == super::Frequency::Semimonthly {
+            let scenario = parse(unanchored).unwrap();
+            assert_eq!(deferral(&scenario).start_date(), None);
+        } else {
+            expect_error(
+                unanchored,
+                "missing_first_payday",
+                Some("k401"),
+                Some("deferral"),
+            );
+        }
+        file["accounts"][0]["contributions"][0]["startDate"] = json!(TODAY);
+        let scenario = parse(read(file.clone()).unwrap()).unwrap();
+        let rule = deferral(&scenario);
+        assert_eq!(rule.timing().frequency(), frequency);
+        assert_eq!(rule.salary_basis(), SalaryBasis::PerContribution);
+        assert_eq!(rule.start_date(), Some(date(TODAY)));
+        assert_eq!(rule.end_date(), None);
+        file["accounts"][0]["contributions"][0]["timing"]["day"] = json!(1);
+        assert!(read(file).is_err());
+    }
+}

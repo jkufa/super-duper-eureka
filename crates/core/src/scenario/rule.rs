@@ -102,23 +102,74 @@ impl Growth {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Timing {
     OneTime(CalendarDate),
+    Weekly(Paydays),
+    Biweekly(Paydays),
+    Semimonthly(Bounds),
     Monthly(MonthlyTiming),
     Annual(AnnualTiming),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Frequency {
+    Once,
+    Weekly,
+    Biweekly,
+    Semimonthly,
+    Monthly,
+    Annual,
+}
+
+impl Frequency {
+    /// Original schedules without a salary basis used the full annual salary per deposit.
+    pub fn default_basis(self) -> SalaryBasis {
+        match self {
+            Self::Weekly | Self::Biweekly | Self::Semimonthly => SalaryBasis::PerContribution,
+            Self::Once | Self::Monthly | Self::Annual => SalaryBasis::Annual,
+        }
+    }
+}
+
 impl Timing {
+    pub fn frequency(self) -> Frequency {
+        match self {
+            Self::OneTime(_) => Frequency::Once,
+            Self::Weekly(_) => Frequency::Weekly,
+            Self::Biweekly(_) => Frequency::Biweekly,
+            Self::Semimonthly(_) => Frequency::Semimonthly,
+            Self::Monthly(_) => Frequency::Monthly,
+            Self::Annual(_) => Frequency::Annual,
+        }
+    }
+
     fn bounds(self) -> Option<Bounds> {
         match self {
             Self::OneTime(_) => None,
+            Self::Weekly(paydays) | Self::Biweekly(paydays) => Some(Bounds {
+                start: Some(paydays.first),
+                end: paydays.end,
+            }),
+            Self::Semimonthly(bounds) => Some(bounds),
             Self::Monthly(timing) => Some(timing.bounds),
             Self::Annual(timing) => Some(timing.bounds),
         }
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Paydays {
+    first: CalendarDate,
+    end: Option<CalendarDate>,
+}
+
+impl Paydays {
+    pub fn first(self) -> CalendarDate {
+        self.first
+    }
+}
+
 /// The days a recurring rule can deposit on, both ends inclusive.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Bounds {
+pub struct Bounds {
     start: Option<CalendarDate>,
     end: Option<CalendarDate>,
 }
@@ -262,6 +313,7 @@ impl RuleError {
             Fault::InvalidDate => ScenarioError::InvalidDate(Subject::Rule { account, rule }),
             Fault::NegativeAmount => ScenarioError::NegativeAmount(Subject::Rule { account, rule }),
             Fault::InvalidDay => ScenarioError::InvalidDay { account, rule },
+            Fault::MissingFirstPayday => ScenarioError::MissingFirstPayday { account, rule },
             Fault::GrowthWithoutStart => ScenarioError::GrowthWithoutStart { account, rule },
             Fault::GrowthOnOneTime => ScenarioError::GrowthOnOneTime { account, rule },
             Fault::EndBeforeStart => ScenarioError::RuleEndBeforeStart { account, rule },
@@ -277,6 +329,7 @@ enum Fault {
     InvalidDate,
     NegativeAmount,
     InvalidDay,
+    MissingFirstPayday,
     GrowthWithoutStart,
     GrowthOnOneTime,
     EndBeforeStart,
@@ -294,7 +347,9 @@ impl Checked {
         let timing = parse_timing(raw)?;
         let bounds = timing.bounds();
         let start_date = bounds.and_then(|bounds| bounds.start);
-        let salary_basis = raw.salary_basis.unwrap_or(SalaryBasis::Annual);
+        let salary_basis = raw
+            .salary_basis
+            .unwrap_or(timing.frequency().default_basis());
         let is_one_time = matches!(timing, Timing::OneTime(_));
 
         if raw.amount.get() < 0.0 {
@@ -345,6 +400,9 @@ fn parse_growth(raw: &GrowthFile, start: CalendarDate) -> Result<Growth, Fault> 
 fn parse_timing(raw: &ContributionRuleFile) -> Result<Timing, Fault> {
     match raw.timing {
         TimingFile::OneTime { ref on } => parse_date(on).map(Timing::OneTime),
+        TimingFile::Weekly {} => parse_paydays(raw).map(Timing::Weekly),
+        TimingFile::Biweekly {} => parse_paydays(raw).map(Timing::Biweekly),
+        TimingFile::Semimonthly {} => parse_bounds(raw).map(Timing::Semimonthly),
         TimingFile::Monthly { day, placement } => Ok(Timing::Monthly(MonthlyTiming {
             day: day.map(|day| whole_number(day, MAX_DAY)).transpose()?,
             placement: placement.unwrap_or(Placement::Start),
@@ -370,6 +428,14 @@ fn parse_timing(raw: &ContributionRuleFile) -> Result<Timing, Fault> {
             }))
         }
     }
+}
+
+fn parse_paydays(raw: &ContributionRuleFile) -> Result<Paydays, Fault> {
+    let bounds = parse_bounds(raw)?;
+    Ok(Paydays {
+        first: bounds.start.ok_or(Fault::MissingFirstPayday)?,
+        end: bounds.end,
+    })
 }
 
 fn parse_bounds(raw: &ContributionRuleFile) -> Result<Bounds, Fault> {

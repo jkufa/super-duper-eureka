@@ -1,21 +1,15 @@
-use gpui_kit::component::switch::Switch;
+use gpui_kit::component::{button::Button, switch::Switch};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, Div, Focusable, Window, div, px, rgb};
+use gpui_kit::{App, Context, Div, Focusable, Role, TestSupportExt, Window, div, px, rgb};
 use retirement_core::date::CalendarDate;
 use retirement_core::scenario::{
-    ContributionType, GrowthCadence, GrowthKind, Placement, SalaryBasis,
+    ContributionType, Frequency, GrowthCadence, GrowthKind, Placement, Salary, SalaryBasis,
 };
 
 use super::controls::{ACCENT, Choice, DATE, Field, Picker, Problem, Unit, hint, row, segments};
 use super::{Editor, Form, Rows};
-use crate::model::{Growth, Plan, Rule, Timing, new_id};
-
-#[derive(Clone, Copy, PartialEq)]
-enum Frequency {
-    Once,
-    Monthly,
-    Annual,
-}
+use crate::forecast::grouped;
+use crate::model::{Growth, Plan, Rule, Timing, basis_label, new_id};
 
 #[derive(Clone, Copy, PartialEq)]
 enum DepositDay {
@@ -33,8 +27,8 @@ pub(super) struct RuleForm {
     kind: ContributionType,
     dollars: Field,
     share: Field,
-    basis: Picker<SalaryBasis>,
-    restore_per_contribution: bool,
+    salary: Option<Salary>,
+    saved_basis: Option<(Frequency, Option<SalaryBasis>)>,
     frequency: Frequency,
     on: Field,
     month: Picker<u8>,
@@ -47,20 +41,6 @@ pub(super) struct RuleForm {
     points_growth: Field,
     percent_growth: Field,
     cadence: GrowthCadence,
-}
-
-fn bases(frequency: Frequency) -> Vec<Choice<SalaryBasis>> {
-    let mut bases = vec![
-        Choice(SalaryBasis::Annual, "Annual salary"),
-        Choice(SalaryBasis::Monthly, "Monthly pay"),
-        Choice(SalaryBasis::Biweekly, "Biweekly pay"),
-        Choice(SalaryBasis::Weekly, "Weekly pay"),
-        Choice(SalaryBasis::Daily, "Daily pay"),
-    ];
-    if frequency != Frequency::Once {
-        bases.push(Choice(SalaryBasis::PerContribution, "Per contribution"));
-    }
-    bases
 }
 
 fn months() -> Vec<Choice<u8>> {
@@ -94,11 +74,13 @@ impl RuleForm {
             Some(id) => Some(account.contributions.iter().find(|rule| rule.id == *id)?),
             None => None,
         };
-        let (frequency, day, placement) = match rule.map(|rule| &rule.timing) {
-            Some(Timing::OneTime { .. }) => (Frequency::Once, None, None),
-            Some(Timing::Annual { day, placement, .. }) => (Frequency::Annual, *day, *placement),
-            Some(Timing::Monthly { day, placement }) => (Frequency::Monthly, *day, *placement),
-            None => (Frequency::Monthly, None, Some(Placement::End)),
+        let frequency = rule.map_or(Frequency::Monthly, |rule| rule.timing.frequency());
+        let (day, placement) = match rule.map(|rule| &rule.timing) {
+            Some(Timing::Annual { day, placement, .. } | Timing::Monthly { day, placement }) => {
+                (*day, *placement)
+            }
+            Some(_) => (None, None),
+            None => (None, Some(Placement::End)),
         };
         let deposit = match (day, placement) {
             (Some(_), _) => DepositDay::Specific,
@@ -118,16 +100,9 @@ impl RuleForm {
                 .map(|r| r.amount.to_string())
                 .unwrap_or_default()
         };
-        let basis = rule
+        let saved_basis = rule
             .filter(|r| r.contribution_type == ContributionType::SalaryPercent)
-            .map_or(
-                if frequency == Frequency::Once {
-                    SalaryBasis::Annual
-                } else {
-                    SalaryBasis::PerContribution
-                },
-                |r| r.salary_basis.unwrap_or(SalaryBasis::Annual),
-            );
+            .map(|r| (frequency, r.salary_basis));
         let growth = rule.and_then(|r| r.growth.as_ref());
         let amount_for = |kind: GrowthKind, base: Option<ContributionType>| {
             growth
@@ -170,8 +145,8 @@ impl RuleForm {
                 window,
                 cx,
             ),
-            basis: Picker::new(basis, bases(frequency), window, cx),
-            restore_per_contribution: false,
+            salary: plan.salary.validated(),
+            saved_basis,
             frequency,
             on: Field::new("rule-on", on, DATE, window, cx),
             month: Picker::new(month, months(), window, cx),
@@ -212,23 +187,13 @@ impl RuleForm {
     }
 
     fn set_frequency(&mut self, frequency: Frequency, window: &mut Window, cx: &mut App) {
-        if (frequency == Frequency::Once) != (self.frequency == Frequency::Once) {
-            let basis = self.basis.value(cx);
-            let restore = self.restore_per_contribution && basis == SalaryBasis::Annual;
-            self.restore_per_contribution = basis == SalaryBasis::PerContribution;
-            self.basis.state.update(cx, |state, cx| {
-                state.set_items(bases(frequency), window, cx);
-                if restore {
-                    state.set_selected_value(&SalaryBasis::PerContribution, window, cx);
-                } else if state.selected_value().is_none() {
-                    state.set_selected_value(&SalaryBasis::Annual, window, cx);
-                }
-            });
-        }
         if self.frequency != frequency {
             match frequency {
                 Frequency::Once => self.on.focus(window, cx),
-                Frequency::Monthly => self.start.focus(window, cx),
+                Frequency::Weekly
+                | Frequency::Biweekly
+                | Frequency::Semimonthly
+                | Frequency::Monthly => self.start.focus(window, cx),
                 Frequency::Annual => self.month.state.focus_handle(cx).focus(window, cx),
             }
         }
@@ -236,10 +201,16 @@ impl RuleForm {
     }
 
     fn timing(&self, original: Option<&Rule>, cx: &App) -> Result<Timing, Problem> {
-        if self.frequency == Frequency::Once {
-            return Ok(Timing::OneTime {
-                on: self.on.date("the deposit date", cx)?.to_string(),
-            });
+        match self.frequency {
+            Frequency::Once => {
+                return Ok(Timing::OneTime {
+                    on: self.on.date("the deposit date", cx)?.to_string(),
+                });
+            }
+            Frequency::Weekly => return Ok(Timing::Weekly {}),
+            Frequency::Biweekly => return Ok(Timing::Biweekly {}),
+            Frequency::Semimonthly => return Ok(Timing::Semimonthly {}),
+            Frequency::Monthly | Frequency::Annual => {}
         }
         let month = self.month.value(cx);
         let original_day = match original.map(|rule| &rule.timing) {
@@ -306,12 +277,7 @@ impl RuleForm {
             ContributionType::Flat => (self.dollars.amount("Deposit", Unit::Dollars, cx)?, None),
             ContributionType::SalaryPercent => {
                 let share = self.share.amount("Salary share", Unit::Percent, cx)?;
-                let basis = self.basis.value(cx);
-                let defaulted = basis == SalaryBasis::Annual
-                    && original.is_some_and(|r| {
-                        r.salary_basis.is_none() && r.contribution_type == self.kind
-                    });
-                (share, (!defaulted).then_some(basis))
+                (share, self.salary_basis())
             }
         };
         let timing = self.timing(original, cx)?;
@@ -319,6 +285,12 @@ impl RuleForm {
             (None, None, None)
         } else {
             let start = self.start.optional_date("the start date", cx)?;
+            if start.is_none() && matches!(self.frequency, Frequency::Weekly | Frequency::Biweekly)
+            {
+                return Err(self
+                    .start
+                    .invalid("Enter the first payday to set the schedule."));
+            }
             let end = self.end.optional_date("the end date", cx)?;
             if let (Some(start), Some(end)) = (start, end)
                 && end < start
@@ -428,37 +400,115 @@ impl RuleForm {
             ("name", name),
             ("amount", row().child(kind).child(amount.max_w(px(178.)))),
         ];
+        rows.push(("timing", self.timing_controls(cx)));
         if self.kind == ContributionType::SalaryPercent {
-            let help = match (self.basis.value(cx), self.frequency) {
-                (SalaryBasis::Monthly, _) | (SalaryBasis::PerContribution, Frequency::Monthly) => {
-                    "Each deposit uses 1/12 of annual pay."
-                }
-                (SalaryBasis::Biweekly, _) => "Each deposit uses 1/26 of annual pay.",
-                (SalaryBasis::Weekly, _) => "Each deposit uses 1/52 of annual pay.",
-                (SalaryBasis::Daily, _) => "Each deposit uses 1/365 of annual pay.",
-                _ => "Each deposit uses the full annual salary.",
-            };
-            rows.push((
-                "basis",
-                row()
-                    .items_center()
-                    .child(self.basis.render("salary-basis", "Salary basis"))
-                    .child(div().flex_1().pt(px(20.)).child(hint(help))),
-            ));
+            rows.push(("preview", self.preview(cx)));
         }
-        rows.push(("timing", self.timing_controls(invalid, cx)));
+        match self.frequency {
+            Frequency::Once => rows.push((
+                "on",
+                row().child(self.on.render("Deposit date", Unit::Plain, invalid)),
+            )),
+            Frequency::Annual => rows.push((
+                "month",
+                row().child(self.month.render("rule-month", "Month")),
+            )),
+            Frequency::Semimonthly => rows.push((
+                "paydays",
+                hint("Deposits on the 15th and the last day of each month."),
+            )),
+            _ => {}
+        }
         if self.frequency != Frequency::Once {
             self.recurring_controls(&mut rows, invalid, cx);
         }
         rows
     }
 
-    fn timing_controls(&self, invalid: Option<&str>, cx: &Context<Editor>) -> Div {
+    fn salary_basis(&self) -> Option<SalaryBasis> {
+        match self.saved_basis {
+            Some((frequency, original)) if frequency == self.frequency => original,
+            _ if self.frequency == Frequency::Once => Some(SalaryBasis::Annual),
+            _ => Some(SalaryBasis::PerContribution),
+        }
+    }
+
+    fn preview(&self, cx: &Context<Editor>) -> Div {
+        let basis = self
+            .salary_basis()
+            .unwrap_or(self.frequency.default_basis());
+        let text = self.preview_text(basis, cx);
+        let mut preview = div().flex().flex_col().gap(px(5.));
+        if !basis.matches_frequency(self.frequency) {
+            let message = format!("Each saved deposit uses {}.", basis_label(basis));
+            preview = preview.child(
+                row()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        hint(message.clone())
+                            .id("saved-basis")
+                            .test_support()
+                            .role(Role::Label)
+                            .aria_label(message),
+                    )
+                    .child(
+                        Button::new("match-frequency")
+                            .label("Match frequency")
+                            .on_click(cx.listener(|editor, _, _, cx| {
+                                if let Form::Rule(fields) = &mut editor.form {
+                                    fields.saved_basis = None;
+                                    editor.changed(cx);
+                                }
+                            })),
+                    ),
+            );
+        }
+        preview.child(
+            div()
+                .id("salary-preview")
+                .test_support()
+                .role(Role::Label)
+                .aria_label(text.clone())
+                .child(text),
+        )
+    }
+
+    fn preview_text(&self, basis: SalaryBasis, cx: &App) -> String {
+        let Some(salary) = self.salary else {
+            return "Check your salary settings in Plan assumptions to preview deposits.".into();
+        };
+        if salary.annual_base() == 0. {
+            return "Set your salary in Plan assumptions to see deposit amounts.".into();
+        }
+        let Ok(share) = self.share.amount("Salary share", Unit::Percent, cx) else {
+            return "Enter a salary share to see deposit amounts.".into();
+        };
+        let Some((deposit, annual)) = salary.contribution_preview(share, basis, self.frequency)
+        else {
+            return "Amount too large to preview.".into();
+        };
+        let amount = grouped(deposit, 2);
+        match self.frequency {
+            Frequency::Once => format!("{amount} once at base salary"),
+            Frequency::Annual => format!("{amount} per year at base salary"),
+            _ => format!(
+                "{amount} per deposit · {} per year ({} deposits at base salary)",
+                grouped(annual, 2),
+                self.frequency.periods()
+            ),
+        }
+    }
+
+    fn timing_controls(&self, cx: &Context<Editor>) -> Div {
         let frequency = segments(
             "Frequency",
             self.frequency,
             &[
                 (Frequency::Once, "rule-once", "One time"),
+                (Frequency::Weekly, "rule-weekly", "Weekly"),
+                (Frequency::Biweekly, "rule-biweekly", "Biweekly"),
+                (Frequency::Semimonthly, "rule-semimonthly", "Twice/mo"),
                 (Frequency::Monthly, "rule-monthly", "Monthly"),
                 (Frequency::Annual, "rule-annual", "Annual"),
             ],
@@ -469,54 +519,47 @@ impl RuleForm {
             },
             cx,
         );
-        let timing = row().child(frequency);
-        match self.frequency {
-            Frequency::Once => timing.child(
-                self.on
-                    .render("Deposit date", Unit::Plain, invalid)
-                    .max_w(px(178.)),
-            ),
-            Frequency::Annual => {
-                timing.child(self.month.render("rule-month", "Month").max_w(px(178.)))
-            }
-            Frequency::Monthly => timing,
-        }
+        row().child(frequency)
     }
 
     fn recurring_controls(&self, rows: &mut Rows, invalid: Option<&str>, cx: &Context<Editor>) {
-        let deposit = segments(
-            "Day of month",
-            self.deposit,
-            &[
-                (DepositDay::First, "day-first", "First"),
-                (DepositDay::Last, "day-last", "Last"),
-                (DepositDay::Specific, "day-specific", "Custom"),
-            ],
-            |editor, value, window, cx| {
-                if let Form::Rule(fields) = &mut editor.form {
-                    if value == DepositDay::Specific {
-                        fields.day.focus(window, cx);
-                    } else if fields.deposit == DepositDay::Specific {
-                        fields.start.focus(window, cx);
+        if matches!(self.frequency, Frequency::Annual | Frequency::Monthly) {
+            let deposit = segments(
+                "Day of month",
+                self.deposit,
+                &[
+                    (DepositDay::First, "day-first", "First"),
+                    (DepositDay::Last, "day-last", "Last"),
+                    (DepositDay::Specific, "day-specific", "Custom"),
+                ],
+                |editor, value, window, cx| {
+                    if let Form::Rule(fields) = &mut editor.form {
+                        if value == DepositDay::Specific {
+                            fields.day.focus(window, cx);
+                        } else if fields.deposit == DepositDay::Specific {
+                            fields.start.focus(window, cx);
+                        }
+                        fields.deposit = value;
                     }
-                    fields.deposit = value;
-                }
-            },
-            cx,
-        );
-        rows.push((
-            "deposit",
-            row()
-                .child(deposit)
-                .when(self.deposit == DepositDay::Specific, |row| {
-                    row.child(
-                        self.day
-                            .render("Day (1–31)", Unit::Plain, invalid)
-                            .max_w(px(178.)),
-                    )
-                }),
-        ));
-        let start_label = if self.growth.is_some() {
+                },
+                cx,
+            );
+            rows.push((
+                "deposit",
+                row()
+                    .child(deposit)
+                    .when(self.deposit == DepositDay::Specific, |row| {
+                        row.child(
+                            self.day
+                                .render("Day (1–31)", Unit::Plain, invalid)
+                                .max_w(px(178.)),
+                        )
+                    }),
+            ));
+        }
+        let start_label = if matches!(self.frequency, Frequency::Weekly | Frequency::Biweekly) {
+            "First payday"
+        } else if self.growth.is_some() {
             "Start date"
         } else {
             "Start date (optional)"

@@ -110,7 +110,7 @@ pub(super) struct InterestFile {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields, remote = "Self")]
-pub(super) struct SalaryFile {
+pub struct SalaryFile {
     pub(super) annual_base: Finite,
     #[serde(default, deserialize_with = "present")]
     pub(super) annual_raise_rate: Option<f64>,
@@ -195,6 +195,9 @@ pub(super) enum TimingFile {
         /// `YYYY-MM-DD`.
         on: String,
     },
+    Weekly {},
+    Biweekly {},
+    Semimonthly {},
     Monthly {
         #[serde(default, deserialize_with = "present")]
         day: Option<Finite>,

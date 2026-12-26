@@ -207,6 +207,7 @@ hand-computed/deposits-around-a-mid-month-range
 hand-computed/leap-day-start-with-day-31-rule-daily
 hand-computed/no-accounts
 hand-computed/one-time-on-28th-in-start-bucket-from-27th
+hand-computed/paydays-in-february
 hand-computed/rate-just-above-minus-1-daily
 hand-computed/rate-just-above-minus-1-monthly
 hand-computed/readme-two-accounts-thirty-years
