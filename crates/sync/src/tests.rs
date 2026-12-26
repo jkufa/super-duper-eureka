@@ -589,6 +589,32 @@ fn brokerage_identity_survives_connection_changes_without_saving_raw_account_num
 }
 
 #[test]
+fn a_malformed_label_does_not_hide_the_identity_of_an_expired_login() {
+    let mut expired = investment(ID);
+    expired["institution_id"] = json!(OTHER);
+    expired["institution_account_id"] = json!("000123456789");
+    let mut replacement = expired.clone();
+    replacement["id"] = json!(SECOND);
+    replacement["connection_id"] = json!(THIRD);
+    expired["raw_type"] = json!(401);
+    let result = report(vec![
+        ok(json!([
+            connection(CONNECTION, "FIDELITY", true),
+            connection(THIRD, "FIDELITY", false)
+        ])),
+        ok(json!({"results":[expired,replacement]})),
+        ok(balance(SECOND)),
+    ])
+    .unwrap();
+    assert!(result.unavailable[0].fingerprint.is_some());
+    assert_eq!(
+        result.unavailable[0].fingerprint,
+        result.available[0].fingerprint
+    );
+    assert_eq!(result.unavailable[0].connection, result.repairs[0].id());
+}
+
+#[test]
 fn an_expired_login_still_identifies_its_account_for_the_replacement() {
     let mut expired = investment(ID);
     expired["institution_id"] = json!(OTHER);

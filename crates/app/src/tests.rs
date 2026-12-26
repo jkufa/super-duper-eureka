@@ -164,6 +164,7 @@ fn a_replacement_login_offers_relink_and_never_doubles_the_account(cx: &mut Test
         report.unavailable = vec![UnavailableAccount {
             fingerprint: Some("demo".into()),
             id: old.id.clone(),
+            connection: "old-login".into(),
             name: old.name.clone(),
             institution: old.institution.clone(),
             reason: retirement_sync::Error::Disabled,
@@ -182,6 +183,56 @@ fn a_replacement_login_offers_relink_and_never_doubles_the_account(cx: &mut Test
     });
 }
 
+#[gpui_kit::test]
+fn a_replacement_found_while_the_projection_is_expired_is_matched_once_extended(
+    cx: &mut TestAppContext,
+) {
+    cx.update(crate::design::init);
+    let (planner, cx) = cx.add_window_view(|window, cx| Planner::new(date(), window, cx));
+    let mut old = snapshot(10_000.).available.remove(0);
+    old.fingerprint = None;
+    let mut report = snapshot(10_000.);
+    report.available[0].id = "replacement".into();
+    report.unavailable = vec![UnavailableAccount {
+        fingerprint: Some("demo".into()),
+        id: old.id.clone(),
+        connection: "old-login".into(),
+        name: old.name.clone(),
+        institution: old.institution.clone(),
+        reason: retirement_sync::Error::Disabled,
+    }];
+    planner.update(cx, |app, cx| {
+        app.plan.attach(&old, None).unwrap();
+        app.plan.end_date = date().to_string();
+        app.received(report, cx);
+        assert!(app.error.is_some());
+        app.attach("replacement", None, cx);
+        assert_eq!(app.plan.accounts.len(), 1);
+
+        let mut extended = app.plan.clone();
+        extended.end_date = "2056-01-01".into();
+        app.commit(extended, cx);
+        assert_eq!(app.suggestions().count(), 0);
+        app.attach("replacement", None, cx);
+        assert_eq!(app.plan.accounts.len(), 1);
+    });
+}
+
+#[gpui_kit::test]
+fn a_time_zone_change_on_the_same_date_updates_the_balance_day(cx: &mut TestAppContext) {
+    cx.update(crate::design::init);
+    let (planner, cx) = cx.add_window_view(|window, cx| Planner::new(date(), window, cx));
+    let mut remote = snapshot(10_000.).available.remove(0);
+    remote.received_at = "2026-12-11T12:00:00Z".into();
+    remote.as_of = "2026-12-10".into();
+    planner.update(cx, |app, cx| {
+        app.plan.attach(&remote, None).unwrap();
+        app.advance_date(date(), cx);
+        assert_ne!(app.plan.accounts[0].balance_as_of, "2026-12-10");
+        assert!(app.forecast.is_some());
+    });
+}
+
 #[test]
 fn an_unavailable_row_never_replaces_a_known_identity() {
     let mut plan = crate::model::Plan::empty(date());
@@ -192,6 +243,7 @@ fn an_unavailable_row_never_replaces_a_known_identity() {
         unavailable: vec![UnavailableAccount {
             fingerprint: Some("other".into()),
             id: remote.id,
+            connection: "old-login".into(),
             name: remote.name,
             institution: remote.institution,
             reason: retirement_sync::Error::Disabled,
@@ -363,11 +415,16 @@ fn link_existing_and_change_the_deposit_cutoff_until_the_next_fetch_day(cx: &mut
     let app = app.unwrap();
     cx.simulate_resize(size(px(1100.), px(800.)));
     cx.simulate_accessibility_activation();
+    let fetched = |balance| {
+        let mut report = snapshot(balance);
+        report.available[0].received_at = "2026-12-10T12:00:00Z".into();
+        report
+    };
     cx.update(|window, cx| {
         app.update(cx, |app, cx| {
             app.plan = crate::model::Plan::example(date());
             app.browse(cx);
-            app.received(snapshot(10_500.), cx);
+            app.received(fetched(10_500.), cx);
         });
         let first = app.read(cx).plan.accounts[0].clone();
         window.render_frame(cx);
@@ -388,12 +445,9 @@ fn link_existing_and_change_the_deposit_cutoff_until_the_next_fetch_day(cx: &mut
         assert_eq!(linked.contributions, first.contributions);
         assert!(linked.balance_includes_deposits);
         window.click("deposit-cutoff", cx);
-        app.update(cx, |app, cx| app.received(snapshot(10_510.), cx));
+        app.update(cx, |app, cx| app.received(fetched(10_510.), cx));
         assert!(!app.read(cx).current().unwrap().balance_includes_deposits);
-        let mut tomorrow = snapshot(10_560.);
-        tomorrow.available[0].as_of = "2026-12-13".into();
-        tomorrow.available[0].received_at = "2026-12-13T17:00:00Z".into();
-        app.update(cx, |app, cx| app.received(tomorrow, cx));
+        app.update(cx, |app, cx| app.received(snapshot(10_560.), cx));
         assert!(app.read(cx).current().unwrap().balance_includes_deposits);
         assert_eq!(app.read(cx).plan.accounts.len(), 3);
     });
@@ -649,6 +703,7 @@ fn batch_import_skips_linked_accounts_and_requires_resolving_duplicates(cx: &mut
             report.unavailable.push(UnavailableAccount {
                 fingerprint: None,
                 id: "unavailable".into(),
+                connection: "old-login".into(),
                 name: "Old plan".into(),
                 institution: "Fidelity".into(),
                 reason: retirement_sync::Error::InvalidBalance,

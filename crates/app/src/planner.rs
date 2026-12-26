@@ -1,7 +1,7 @@
 use std::{
     io,
     sync::{Arc, OnceLock},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use crate::{
@@ -17,6 +17,9 @@ use gpui_kit::{
     Context, Entity, FocusHandle, ScrollHandle, Subscription, Task, Window, prelude::*,
 };
 use retirement_core::date::CalendarDate;
+
+/// Short enough that a retry due just after a tick isn't held back much.
+pub const TICK: Duration = Duration::from_secs(10);
 
 gpui_kit::actions!(planner, [OpenSettings]);
 
@@ -135,9 +138,7 @@ impl Planner {
                 this.start_sync(cx);
                 this.timer = Some(cx.spawn(async |this, cx| {
                     loop {
-                        cx.background_executor()
-                            .timer(Duration::from_secs(60))
-                            .await;
+                        cx.background_executor().timer(TICK).await;
                         if this.update(cx, Planner::tick).is_err() {
                             break;
                         }
@@ -246,13 +247,15 @@ impl Planner {
         }
         self.advance_date(today(), cx);
         self.apply_pending(cx);
-        if self.connections.due() {
+        if self.connections.due(Instant::now()) {
             self.start_sync(cx);
         }
     }
 
     pub fn advance_date(&mut self, now: CalendarDate, cx: &mut Context<Self>) {
-        if now != self.date {
+        let mut plan = self.plan.clone();
+        localize(&mut plan, now);
+        if now != self.date || plan != self.plan {
             self.date = now;
             self.reload(cx);
         }

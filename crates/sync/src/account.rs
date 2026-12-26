@@ -41,6 +41,8 @@ pub struct UnavailableAccount {
     /// Same digest as [`RemoteAccount::fingerprint`]. A failed balance doesn't hide the identity.
     pub fingerprint: Option<String>,
     pub id: String,
+    /// Matches [`Repair::id`] when this login needs reconnecting.
+    pub connection: String,
     pub name: String,
     pub institution: String,
     pub reason: Error,
@@ -80,6 +82,7 @@ crate::object::objects!(
     Brokerage,
     AccountList,
     Identity,
+    Institution,
     Details,
     Snapshot,
     Freshness,
@@ -151,9 +154,14 @@ enum Kind {
 
 #[derive(Deserialize)]
 #[serde(remote = "Self")]
-struct Details {
+struct Institution {
     institution_id: Option<NonNilUuid>,
     institution_account_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(remote = "Self")]
+struct Details {
     display_name: Option<String>,
     raw_type: Option<String>,
     masked_account_number: Option<String>,
@@ -179,7 +187,7 @@ fn status<'de, D: Deserializer<'de>>(reader: D) -> Result<Option<Status>, D::Err
         .transpose()
 }
 
-impl Details {
+impl Institution {
     fn fingerprint(&self) -> Option<String> {
         let institution = self.institution_id?;
         let account = self.institution_account_id.as_deref()?.trim();
@@ -191,7 +199,9 @@ impl Details {
         digest.update(account.as_bytes());
         Some(URL_SAFE_NO_PAD.encode(digest.finish()))
     }
+}
 
+impl Details {
     fn name(&self) -> String {
         let label = [self.display_name.as_deref(), self.raw_type.as_deref()]
             .into_iter()
@@ -299,6 +309,7 @@ impl Snapshot {
 struct Investment {
     fingerprint: Option<String>,
     id: AccountId,
+    connection: ConnectionId,
     name: String,
     raw_type: Option<String>,
     unavailable: Option<Error>,
@@ -325,7 +336,10 @@ impl AccountList {
             if connection.brokerage.slug != Broker::Fidelity {
                 continue;
             }
-            let details = serde_json::from_str::<Details>(raw.get()).ok();
+            let institution = serde_json::from_str::<Institution>(raw.get()).ok();
+            let details = institution
+                .as_ref()
+                .and_then(|_| serde_json::from_str::<Details>(raw.get()).ok());
             if details.as_ref().is_some_and(|d| d.is_paper) {
                 continue;
             }
@@ -344,9 +358,10 @@ impl AccountList {
                 },
             };
             investments.push(Investment {
-                fingerprint: details.as_ref().and_then(Details::fingerprint),
+                fingerprint: institution.as_ref().and_then(Institution::fingerprint),
                 raw_type: details.and_then(|d| d.raw_type),
                 id: identity.id,
+                connection: identity.connection_id,
                 name,
                 unavailable,
             });
@@ -421,6 +436,7 @@ impl Client<'_> {
                     }
                     report.unavailable.push(UnavailableAccount {
                         fingerprint: account.fingerprint,
+                        connection: account.connection.0.to_string(),
                         id,
                         name,
                         institution,
