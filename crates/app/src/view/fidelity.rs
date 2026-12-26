@@ -150,7 +150,7 @@ impl Planner {
                     "Already entered a balance? Link existing to keep its settings and contributions.",
                 ))
             })
-            .when(self.connections.report.available.iter().any(|a| a.fingerprint.is_none()), |panel| {
+            .when(self.duplicates_possible(), |panel| {
                 panel.child(information(
                     "check-duplicates",
                     "Check for duplicates across logins. Fidelity didn’t identify every account uniquely.",

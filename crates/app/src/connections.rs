@@ -333,7 +333,7 @@ impl Planner {
         self.check_date(cx);
         self.connections.pending = false;
         let mut next = self.plan.clone();
-        let missing = next.refresh(&self.connections.report.available);
+        let missing = next.refresh(&self.connections.report);
         if next.has_duplicate_links() {
             self.connections.warning = Some(
                 concat!(
@@ -359,6 +359,22 @@ impl Planner {
             .available
             .iter()
             .filter(|remote| self.original.is_none() && self.plan.linked(remote).is_none())
+    }
+
+    /// An account without an identity on either side can't be matched across logins.
+    pub fn duplicates_possible(&self) -> bool {
+        let unidentified = |fingerprint: &Option<String>| fingerprint.is_none();
+        self.connections
+            .report
+            .available
+            .iter()
+            .any(|remote| unidentified(&remote.fingerprint))
+            || self
+                .plan
+                .accounts
+                .iter()
+                .filter_map(|account| account.link.as_ref())
+                .any(|link| unidentified(&link.fingerprint))
     }
 
     pub fn batch_size(&self) -> Option<usize> {
@@ -442,6 +458,7 @@ mod tests {
         for reason in [Error::Authentication, Error::Forbidden, Error::Disabled] {
             let report = AccountReport {
                 unavailable: vec![UnavailableAccount {
+                    fingerprint: None,
                     id: "work".into(),
                     name: "Workplace plan".into(),
                     institution: "Fidelity".into(),
@@ -460,23 +477,6 @@ mod tests {
         }
     }
 
-    #[gpui_kit::test]
-    fn empty_discovery_keeps_the_portal_pending_and_distinguishes_connected_logins(
-        cx: &mut TestAppContext,
-    ) {
-        cx.update(crate::design::init);
-        let (planner, cx) =
-            cx.add_window_view(|w, cx| Planner::new(crate::planner::today(), w, cx));
-        planner.update(cx, |app, cx| {
-            app.finish_request(Ok(Response::RefreshFailed(Error::Network)), cx);
-            assert!(app.connections.saved);
-            app.connections.portal = Some(Portal {
-                started: Instant::now(),
-                awaiting_return: true,
-            });
-            app.received(AccountReport::default(), cx);
-            assert!(app.connections.check_on_return());
-            assert!(!app.connections.check_on_return());
     #[gpui_kit::test]
     fn a_brief_failure_during_the_portal_window_checks_again_within_a_minute(
         cx: &mut TestAppContext,
@@ -514,6 +514,23 @@ mod tests {
         });
     }
 
+    #[gpui_kit::test]
+    fn empty_discovery_keeps_the_portal_pending_and_distinguishes_connected_logins(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(crate::design::init);
+        let (planner, cx) =
+            cx.add_window_view(|w, cx| Planner::new(crate::planner::today(), w, cx));
+        planner.update(cx, |app, cx| {
+            app.finish_request(Ok(Response::RefreshFailed(Error::Network)), cx);
+            assert!(app.connections.saved);
+            app.connections.portal = Some(Portal {
+                started: Instant::now(),
+                awaiting_return: true,
+            });
+            app.received(AccountReport::default(), cx);
+            assert!(app.connections.check_on_return());
+            assert!(!app.connections.check_on_return());
             assert!(app.connections.status.contains("browser"));
             assert!(app.connections.next.unwrap() <= Instant::now() + Duration::from_secs(60));
             app.connections.portal = None;

@@ -587,3 +587,29 @@ fn brokerage_identity_survives_connection_changes_without_saving_raw_account_num
     );
     assert!(!format!("{result:?}").contains("000123456789"));
 }
+
+#[test]
+fn an_expired_login_still_identifies_its_account_for_the_replacement() {
+    let mut expired = investment(ID);
+    expired["institution_id"] = json!(OTHER);
+    expired["institution_account_id"] = json!("000123456789");
+    let mut replacement = expired.clone();
+    replacement["id"] = json!(SECOND);
+    replacement["connection_id"] = json!(THIRD);
+    let result = report(vec![
+        ok(json!([
+            connection(CONNECTION, "FIDELITY", true),
+            connection(THIRD, "FIDELITY", false)
+        ])),
+        ok(json!({"results":[expired,replacement]})),
+        ok(balance(SECOND)),
+    ])
+    .unwrap();
+    assert_eq!(result.unavailable[0].reason, Error::Disabled);
+    assert!(result.unavailable[0].fingerprint.is_some());
+    assert_eq!(
+        result.unavailable[0].fingerprint,
+        result.available[0].fingerprint
+    );
+    assert!(!format!("{result:?}").contains("000123456789"));
+}

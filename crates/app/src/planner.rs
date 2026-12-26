@@ -25,6 +25,12 @@ pub fn today() -> CalendarDate {
     CalendarDate::parse(&date).unwrap_or_else(|| unreachable!("System date outside 0001–9999"))
 }
 
+fn localize(plan: &mut Plan) {
+    if let Ok(zone) = jiff::tz::TimeZone::try_system() {
+        plan.localize(&zone);
+    }
+}
+
 pub enum Overlay {
     Editor(Entity<Editor>, Subscription),
     Confirm(Change, FocusHandle),
@@ -72,12 +78,6 @@ impl Change {
     }
 }
 
-pub struct Planner {
-    pub design: Design,
-    pub plan: Plan,
-    pub date: CalendarDate,
-    pub selected: Option<String>,
-    pub forecast: Option<Entity<Forecast>>,
 /// A plan on its way to disk. Whoever finishes it first writes it, and anyone else waits.
 struct Write {
     store: Arc<Store>,
@@ -96,6 +96,12 @@ pub struct Saving {
     _task: Task<()>,
 }
 
+pub struct Planner {
+    pub design: Design,
+    pub plan: Plan,
+    pub date: CalendarDate,
+    pub selected: Option<String>,
+    pub forecast: Option<Entity<Forecast>>,
     pub overlay: Option<Overlay>,
     restore_focus: Option<Subscription>,
     pub error: Option<String>,
@@ -109,13 +115,13 @@ pub struct Saving {
     timer: Option<Task<()>>,
     pub saving: Option<Saving>,
     quitting: bool,
+    _quit: Subscription,
 }
 
 impl Planner {
     pub fn start(
         stored: Result<(Store, Plan), String>,
         window: &mut Window,
-    _quit: Subscription,
         cx: &mut Context<Self>,
     ) -> Self {
         let date = today();
@@ -190,12 +196,6 @@ impl Planner {
             timer: None,
             saving: None,
             quitting: false,
-        }
-    }
-
-    pub fn can_quit(&mut self, cx: &mut Context<Self>) -> bool {
-        self.quitting = self.saving.is_some() || self.connections.writing_key;
-        if self.quitting {
             _quit: cx.on_app_quit(|this, _| {
                 this.finish_saving();
                 std::future::ready(())
@@ -209,6 +209,12 @@ impl Planner {
             && saving.write.finish().is_err()
         {
             tracing::error!("Plan could not be saved before quitting");
+        }
+    }
+
+    pub fn can_quit(&mut self, cx: &mut Context<Self>) -> bool {
+        self.quitting = self.saving.is_some() || self.connections.writing_key;
+        if self.quitting {
             self.error = Some("Finishing changes before closing…".into());
             cx.notify();
         }
@@ -299,6 +305,7 @@ impl Planner {
 
     fn reload(&mut self, cx: &mut Context<Self>) {
         self.error = None;
+        localize(&mut self.plan);
         self.forecast = match self.project(&self.plan, self.selected.as_deref(), cx) {
             Ok(view) => view,
             Err(e) => {
@@ -424,10 +431,11 @@ impl Planner {
         self.commit(next, cx);
     }
 
-    pub fn commit(&mut self, next: Plan, cx: &mut Context<Self>) {
+    pub fn commit(&mut self, mut next: Plan, cx: &mut Context<Self>) {
         if self.saving.is_some() {
             return;
         }
+        localize(&mut next);
         let mut added = next
             .accounts
             .iter()
@@ -495,6 +503,7 @@ impl Planner {
             let task = cx.spawn(async move |this, cx| {
                 let write = finished.await;
                 let _ = this.update(cx, |this, cx| {
+                    let result = write.finish();
                     let saved = result.is_ok();
                     this.saving = None;
                     match result {
@@ -503,7 +512,6 @@ impl Planner {
                             apply(this, write.plan.clone(), cx);
                         }
                         Err(e) => {
-                    let result = write.finish();
                             this.error = Some(format!("Changes could not be saved. {e}"));
                             cx.notify();
                         }
@@ -619,14 +627,6 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn obfuscate_mode_survives_reopening_and_unreadable_settings_hide_amounts(
-        cx: &mut TestAppContext,
-    ) {
-        cx.update(crate::design::init);
-        let folder = env::temp_dir().join(crate::model::new_id());
-        let store = Arc::new(Store::at(folder.clone()).unwrap());
-        let (planner, cx) = cx.add_window_view(|w, cx| Planner::new(today(), w, cx));
-    #[gpui_kit::test]
     fn ending_the_app_without_asking_still_writes_the_pending_plan(cx: &mut TestAppContext) {
         cx.update(crate::design::init);
         let folder = env::temp_dir().join(crate::model::new_id());
@@ -660,6 +660,14 @@ mod tests {
         fs::remove_dir_all(folder).unwrap();
     }
 
+    #[gpui_kit::test]
+    fn obfuscate_mode_survives_reopening_and_unreadable_settings_hide_amounts(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(crate::design::init);
+        let folder = env::temp_dir().join(crate::model::new_id());
+        let store = Arc::new(Store::at(folder.clone()).unwrap());
+        let (planner, cx) = cx.add_window_view(|w, cx| Planner::new(today(), w, cx));
         planner.update(cx, |app, cx| {
             app.restore_settings(&store, cx);
             assert_eq!(Amounts::of(cx), Amounts::Shown);

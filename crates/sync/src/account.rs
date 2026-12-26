@@ -38,6 +38,8 @@ impl RemoteAccount {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UnavailableAccount {
+    /// Same digest as [`RemoteAccount::fingerprint`]. A failed balance doesn't hide the identity.
+    pub fingerprint: Option<String>,
     pub id: String,
     pub name: String,
     pub institution: String,
@@ -418,6 +420,7 @@ impl Client<'_> {
                         stopped = Some(reason);
                     }
                     report.unavailable.push(UnavailableAccount {
+                        fingerprint: account.fingerprint,
                         id,
                         name,
                         institution,

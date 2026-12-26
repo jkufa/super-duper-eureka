@@ -2,7 +2,7 @@ use crate::amounts::Amounts;
 use crate::planner::Planner;
 use gpui_kit::{AppContext, TestAppContext, base::Root, px, size, test::TestWindowExt};
 use retirement_core::date::CalendarDate;
-use retirement_sync::{AccountReport, RemoteAccount};
+use retirement_sync::{AccountReport, RemoteAccount, UnavailableAccount};
 
 fn date() -> CalendarDate {
     CalendarDate::new(2026, 12, 13).unwrap()
@@ -126,8 +126,108 @@ fn a_new_connection_to_the_same_account_requires_relinking_after_restart() {
     );
     new.fingerprint = Some("other".into());
     new.balance = 900.;
-    assert_eq!(reopened.refresh(&[new]), 1);
+    let other = AccountReport {
+        available: vec![new],
+        ..Default::default()
+    };
+    assert_eq!(reopened.refresh(&other), 1);
     assert_eq!(reopened.accounts[0].balance, 555.);
+}
+
+#[gpui_kit::test]
+fn a_replacement_login_offers_relink_and_never_doubles_the_account(cx: &mut TestAppContext) {
+    cx.update(crate::design::init);
+    let mut app = None;
+    let (_, cx) = cx.add_window_view(|window, cx| {
+        let planner = cx.new(|cx| Planner::new(date(), window, cx));
+        app = Some(planner.clone());
+        Root::new(planner, window, cx)
+    });
+    let app = app.unwrap();
+    cx.simulate_resize(size(px(1100.), px(900.)));
+    cx.simulate_accessibility_activation();
+    cx.update(|window, cx| {
+        let mut old = snapshot(10_000.).available.remove(0);
+        old.fingerprint = None;
+        let mut report = snapshot(10_000.);
+        report.available[0].id = "replacement".into();
+        app.update(cx, |app, cx| {
+            app.plan.attach(&old, None).unwrap();
+            app.browse(cx);
+            app.received(report.clone(), cx);
+        });
+        window.render_frame(cx);
+        assert!(window.find("import-replacement").visible());
+        let tree = window.debug_a11y_tree_json().unwrap();
+        assert!(tree.contains("Check for duplicates across logins"));
+
+        report.unavailable = vec![UnavailableAccount {
+            fingerprint: Some("demo".into()),
+            id: old.id.clone(),
+            name: old.name.clone(),
+            institution: old.institution.clone(),
+            reason: retirement_sync::Error::Disabled,
+        }];
+        app.update(cx, |app, cx| app.received(report, cx));
+        window.render_frame(cx);
+        assert_eq!(app.read(cx).suggestions().count(), 0);
+        assert!(window.try_find("import-replacement").is_none());
+        window.click("relink-replacement", cx);
+        window.render_frame(cx);
+        window.click("confirm", cx);
+        let accounts = &app.read(cx).plan.accounts;
+        assert_eq!(accounts.len(), 1);
+        assert_eq!(accounts[0].remote_id(), Some("replacement"));
+        assert_eq!(accounts[0].balance, 10_000.);
+    });
+}
+
+#[test]
+fn an_unavailable_row_never_replaces_a_known_identity() {
+    let mut plan = crate::model::Plan::empty(date());
+    let remote = snapshot(500.).available.remove(0);
+    plan.attach(&remote, None).unwrap();
+    let before = plan.clone();
+    let report = AccountReport {
+        unavailable: vec![UnavailableAccount {
+            fingerprint: Some("other".into()),
+            id: remote.id,
+            name: remote.name,
+            institution: remote.institution,
+            reason: retirement_sync::Error::Disabled,
+        }],
+        ..Default::default()
+    };
+    assert_eq!(plan.refresh(&report), 1);
+    assert_eq!(plan, before);
+}
+
+#[gpui_kit::test]
+fn a_fetched_balance_dated_tomorrow_after_travel_still_projects(cx: &mut TestAppContext) {
+    cx.update(crate::design::init);
+    let (planner, cx) = cx.add_window_view(|window, cx| Planner::new(date(), window, cx));
+    let mut remote = snapshot(10_000.).available.remove(0);
+    remote.received_at = "2026-12-12T12:00:00Z".into();
+    remote.as_of = "2026-12-14".into();
+    planner.update(cx, |app, cx| {
+        app.plan.attach(&remote, None).unwrap();
+        assert!(app.plan.scenario(date()).is_err());
+        app.select(None, cx);
+        assert_eq!(app.error, None);
+        assert!(app.forecast.is_some());
+
+        app.plan = crate::model::Plan::empty(date());
+        app.commit(
+            {
+                let mut next = app.plan.clone();
+                next.attach(&remote, None).unwrap();
+                next
+            },
+            cx,
+        );
+        assert_eq!(app.error, None);
+        assert_eq!(app.plan.accounts.len(), 1);
+    });
 }
 
 #[test]
@@ -144,7 +244,11 @@ fn delayed_identity_excludes_only_the_duplicate_and_preserves_both_rules() {
         plan.attach(remote, Some(&local.id)).unwrap();
         remote.fingerprint = Some("joint-account".into());
     }
-    assert_eq!(plan.refresh(&remotes), 0);
+    let report = AccountReport {
+        available: remotes.to_vec(),
+        ..Default::default()
+    };
+    assert_eq!(plan.refresh(&report), 0);
     assert!(plan.has_duplicate_links());
     assert!(plan.accounts[0].included);
     assert!(!plan.accounts[1].included);
@@ -511,14 +615,13 @@ fn batch_import_skips_linked_accounts_and_requires_resolving_duplicates(cx: &mut
             assert_eq!(app.batch_size(), None);
             linked.fingerprint = Some("previous".into());
             report.available.push(linked);
-            report
-                .unavailable
-                .push(retirement_sync::UnavailableAccount {
-                    id: "unavailable".into(),
-                    name: "Old plan".into(),
-                    institution: "Fidelity".into(),
-                    reason: retirement_sync::Error::InvalidBalance,
-                });
+            report.unavailable.push(UnavailableAccount {
+                fingerprint: None,
+                id: "unavailable".into(),
+                name: "Old plan".into(),
+                institution: "Fidelity".into(),
+                reason: retirement_sync::Error::InvalidBalance,
+            });
             app.received(report, cx);
             assert_eq!(app.batch_size(), Some(2));
         });
