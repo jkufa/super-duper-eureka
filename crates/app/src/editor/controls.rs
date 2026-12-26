@@ -68,6 +68,7 @@ enum Privacy {
     Saved(String),
     /// The input holds what was typed. The cover stands in for it while it isn't focused.
     Typed {
+        blank: &'static str,
         edited: Rc<Cell<bool>>,
         cover: Entity<InputState>,
         _events: [Subscription; 2],
@@ -83,6 +84,7 @@ pub(super) struct Field {
 #[derive(IntoElement)]
 struct Covered {
     state: Entity<InputState>,
+    blank: &'static str,
     edited: bool,
     input: Input,
     cover: Input,
@@ -92,7 +94,9 @@ impl RenderOnce for Covered {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let state = self.state.read(cx);
         let editing = window.is_window_active() && state.focus_handle(cx).is_focused(window);
-        if editing || !self.edited || state.value().is_empty() {
+        let value = state.value();
+        let typed = self.edited || value != self.blank;
+        if editing || !typed || value.is_empty() {
             self.input
         } else {
             self.cover
@@ -156,6 +160,7 @@ impl Field {
                 });
                 Self {
                     privacy: Privacy::Typed {
+                        blank,
                         edited,
                         cover,
                         _events: [reveal, edits],
@@ -279,10 +284,16 @@ impl Field {
         let input = with_unit(self.input(label, invalid));
         match &self.privacy {
             Privacy::Shown | Privacy::Saved(_) => labelled(label, input),
-            Privacy::Typed { edited, cover, .. } => labelled(
+            Privacy::Typed {
+                blank,
+                edited,
+                cover,
+                ..
+            } => labelled(
                 label,
                 Covered {
                     state: self.target.state.clone(),
+                    blank,
                     edited: edited.get(),
                     input,
                     cover: with_unit(self.styled(cover, label, invalid)).readonly(true),
@@ -496,7 +507,72 @@ impl MonthPicker {
 }
 #[cfg(test)]
 mod tests {
-    use super::{decimal, percent};
+    use super::{Field, HIDDEN, Unit, decimal, percent};
+    use crate::{
+        amounts::Amounts,
+        editor::{Edit, Editor},
+        model::Plan,
+    };
+    use gpui_kit::{
+        Context, Entity, EntityInputHandler, TestAppContext, Window, div, prelude::*,
+        test::TestWindowExt,
+    };
+
+    struct Fields {
+        _editor: Entity<Editor>,
+        balance: Field,
+        name: Field,
+    }
+
+    impl Render for Fields {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .size_full()
+                .child(self.balance.render("Balance", Unit::Dollars, None))
+                .child(self.name.render("Name", Unit::Plain, None))
+        }
+    }
+
+    #[gpui_kit::test]
+    fn an_unfinished_composition_hides_after_leaving_the_field(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            crate::design::init(cx);
+            cx.set_global(Amounts::Hidden);
+        });
+        let (fields, cx) = cx.add_window_view(|window, cx| {
+            let today = crate::planner::today();
+            let edit = Edit::Account(None);
+            let editor = cx.new(|cx| Editor::new(edit, &Plan::empty(today), today, window, cx));
+            let (balance, name) = editor.update(cx, |_, cx| {
+                (
+                    Field::dollars("balance", None, "0", window, cx),
+                    Field::new("name", "", "", window, cx),
+                )
+            });
+            Fields {
+                _editor: editor,
+                balance,
+                name,
+            }
+        });
+        cx.update(|window, _| window.activate_window());
+        cx.run_until_parked();
+        let balance = fields.read_with(cx, |fields, _| fields.balance.target.state.clone());
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            window.click("balance", cx);
+            balance.update(cx, |input, cx| {
+                input.replace_and_mark_text_in_range(None, "83917", None, window, cx);
+            });
+            window.render_frame(cx);
+            assert!(window.find("balance").value().unwrap().contains("83917"));
+        });
+        cx.deactivate_window();
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            assert_eq!(window.find("balance").value(), Some(HIDDEN));
+        });
+    }
 
     #[test]
     fn rate_fields_round_trip_even_when_multiplying_by_one_hundred_would_round() {
