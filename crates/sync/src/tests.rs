@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::thread;
@@ -188,6 +189,7 @@ fn signs_the_personal_requests_and_keeps_the_actual_local_fetch_date() {
             raw_type: Some("Retirement".into()),
             fingerprint: None,
             id: ID.to_owned(),
+            connection: CONNECTION.to_owned(),
             name: "Roth IRA ••••8443".to_owned(),
             institution: "Fidelity".to_owned(),
             balance: 520692.19,
@@ -292,7 +294,8 @@ fn a_disabled_link_without_account_rows_can_still_be_repaired_after_key_setup() 
         ],
         |client| {
             let report = client.report_in(&ZONE)?;
-            assert!(!report.connected);
+            assert!(!report.connected());
+            assert_eq!(report.logins, BTreeSet::from([CONNECTION.to_owned()]));
             super::portal::url(client, report.repairs.first())
         },
     );
@@ -325,7 +328,7 @@ fn skips_unrelated_brokers_paper_and_noninvestment_accounts() {
     assert_eq!(
         result,
         AccountReport {
-            connected: true,
+            logins: BTreeSet::from([CONNECTION.to_owned()]),
             ..Default::default()
         }
     );

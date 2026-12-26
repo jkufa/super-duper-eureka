@@ -14,6 +14,7 @@ fn snapshot(balance: f64) -> AccountReport {
             raw_type: None,
             fingerprint: Some("demo".into()),
             id: "retirement".into(),
+            connection: "login".into(),
             name: "Workplace plan".into(),
             institution: "Fidelity".into(),
             balance,
@@ -21,7 +22,7 @@ fn snapshot(balance: f64) -> AccountReport {
             received_at: "2026-12-12T17:00:00Z".into(),
         }],
         unavailable: vec![],
-        connected: true,
+        logins: ["login".into()].into(),
         repairs: vec![],
     }
 }

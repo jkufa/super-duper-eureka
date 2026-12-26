@@ -576,6 +576,7 @@ mod tests {
             let mut account = RemoteAccount {
                 raw_type: None,
                 id: "work".into(),
+                connection: "login".into(),
                 name: "Work".into(),
                 institution: "Fidelity".into(),
                 as_of: earlier().to_string(),

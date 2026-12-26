@@ -17,6 +17,8 @@ pub struct RemoteAccount {
     /// Digest of the brokerage and institution account ID, stable across connections when reported.
     pub fingerprint: Option<String>,
     pub id: String,
+    /// One of [`AccountReport::logins`].
+    pub connection: String,
     pub name: String,
     pub raw_type: Option<String>,
     pub institution: String,
@@ -41,7 +43,7 @@ pub struct UnavailableAccount {
     /// Same digest as [`RemoteAccount::fingerprint`]. A failed balance doesn't hide the identity.
     pub fingerprint: Option<String>,
     pub id: String,
-    /// Matches [`Repair::id`] when this login needs reconnecting.
+    /// One of [`AccountReport::logins`]. Matches [`Repair::id`] when it needs reconnecting.
     pub connection: String,
     pub name: String,
     pub institution: String,
@@ -50,7 +52,8 @@ pub struct UnavailableAccount {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct AccountReport {
-    pub connected: bool,
+    /// Connection IDs of every Fidelity login, including those in `repairs`.
+    pub logins: BTreeSet<String>,
     pub repairs: Vec<Repair>,
     pub available: Vec<RemoteAccount>,
     pub unavailable: Vec<UnavailableAccount>,
@@ -69,6 +72,11 @@ impl Repair {
 }
 
 impl AccountReport {
+    /// Whether any login works, even if its accounts aren't ready.
+    pub fn connected(&self) -> bool {
+        self.logins.len() > self.repairs.len()
+    }
+
     pub(super) fn into_accounts(self) -> Result<Vec<RemoteAccount>, Error> {
         match self.unavailable.first() {
             Some(failure) => Err(failure.reason),
@@ -395,8 +403,9 @@ impl Client<'_> {
             .values()
             .filter(|c| c.brokerage.slug == Broker::Fidelity)
         {
+            let id = connection.id.0.to_string();
+            report.logins.insert(id.clone());
             if connection.needs_reconnect() {
-                let id = connection.id.0.to_string();
                 let name = connection
                     .name
                     .as_deref()
@@ -406,8 +415,6 @@ impl Client<'_> {
                     name: format!("{name} · {}", &id[..6]),
                     id,
                 });
-            } else {
-                report.connected = true;
             }
         }
         let mut stopped = None;
@@ -417,6 +424,7 @@ impl Client<'_> {
                 None => self.balance(account.id),
             };
             let id = account.id.0.to_string();
+            let connection = account.connection.0.to_string();
             let name = account.name;
             let institution = "Fidelity".to_owned();
             match result {
@@ -424,6 +432,7 @@ impl Client<'_> {
                     fingerprint: account.fingerprint,
                     raw_type: account.raw_type,
                     id,
+                    connection,
                     name,
                     institution,
                     balance: balance.value,
@@ -436,7 +445,7 @@ impl Client<'_> {
                     }
                     report.unavailable.push(UnavailableAccount {
                         fingerprint: account.fingerprint,
-                        connection: account.connection.0.to_string(),
+                        connection,
                         id,
                         name,
                         institution,

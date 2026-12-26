@@ -21,11 +21,32 @@ const RETRY_INTERVAL: Duration = Duration::from_secs(60 * 30);
 const PORTAL_INTERVAL: Duration = Duration::from_secs(60);
 const PORTAL_TIMEOUT: Duration = Duration::from_secs(600);
 
+enum SignIn {
+    /// Holds the connection and account IDs that existed before it.
+    New {
+        logins: BTreeSet<String>,
+        accounts: BTreeSet<String>,
+    },
+    /// Holds the connection ID being reconnected.
+    Repair(String),
+}
+
+impl SignIn {
+    /// Other logins can gain or recover accounts meanwhile, so those don't count.
+    fn delivered(&self, report: &AccountReport) -> bool {
+        report.available.iter().any(|account| match self {
+            Self::New { logins, accounts } => {
+                !logins.contains(&account.connection) && !accounts.contains(&account.id)
+            }
+            Self::Repair(login) => account.connection == *login,
+        })
+    }
+}
+
 struct Portal {
     started: Instant,
     awaiting_return: bool,
-    /// Accounts that existed before sign-in, so their recovery doesn't end the wait.
-    known: BTreeSet<String>,
+    sign_in: SignIn,
 }
 
 impl Portal {
@@ -45,6 +66,8 @@ pub struct Connections {
     pub request: Option<Task<()>>,
     pub mapping: Option<String>,
     next: Option<Instant>,
+    /// No automatic check runs before this.
+    blocked_until: Option<Instant>,
     pending: bool,
     portal: Option<Portal>,
     _activation: Subscription,
@@ -68,6 +91,7 @@ impl Connections {
             request: None,
             mapping: None,
             next: None,
+            blocked_until: None,
             pending: false,
             portal: None,
             _activation: cx.observe_window_activation(window, |planner, window, cx| {
@@ -75,7 +99,7 @@ impl Connections {
                     && planner.overlay.is_none()
                     && planner.original.is_none()
                     && planner.saving.is_none()
-                    && planner.connections.check_on_return()
+                    && planner.connections.check_on_return(Instant::now())
                 {
                     planner.start_sync(cx);
                 }
@@ -84,33 +108,34 @@ impl Connections {
         }
     }
 
-    fn check_on_return(&mut self) -> bool {
+    fn check_on_return(&mut self, now: Instant) -> bool {
+        let blocked = self.blocked(now);
         self.portal.as_mut().is_some_and(|portal| {
-            std::mem::take(&mut portal.awaiting_return) && portal.open(Instant::now())
+            std::mem::take(&mut portal.awaiting_return) && portal.open(now) && !blocked
         })
+    }
+
+    fn blocked(&self, now: Instant) -> bool {
+        self.blocked_until.is_some_and(|until| now < until)
     }
 
     pub fn due(&self, now: Instant) -> bool {
         self.request.is_none() && self.next.is_some_and(|next| now >= next)
     }
 
-    /// Reconnecting a login brings back its own accounts, so those count as new.
-    fn known_accounts(&self, plan: &Plan, repairing: Option<&str>) -> BTreeSet<String> {
-        let expired = |id: &str| {
-            self.report
-                .unavailable
-                .iter()
-                .any(|account| account.id == id && Some(account.connection.as_str()) == repairing)
-        };
+    /// Linked accounts count as known even if no report has arrived yet.
+    fn new_sign_in(&self, plan: &Plan) -> SignIn {
         let available = self.report.available.iter().map(|a| a.id.as_str());
         let unavailable = self.report.unavailable.iter().map(|a| a.id.as_str());
         let linked = plan.accounts.iter().filter_map(Account::remote_id);
-        available
-            .chain(unavailable)
-            .chain(linked)
-            .filter(|id| !expired(id))
-            .map(str::to_owned)
-            .collect()
+        SignIn::New {
+            logins: self.report.logins.clone(),
+            accounts: available
+                .chain(unavailable)
+                .chain(linked)
+                .map(str::to_owned)
+                .collect(),
+        }
     }
 
     fn awaiting_portal(&self) -> bool {
@@ -120,7 +145,11 @@ impl Connections {
     }
 
     fn schedule(&mut self, delay: Duration) {
-        self.next = Some(Instant::now() + delay);
+        self.next = Some(Instant::now() + delay).max(self.blocked_until);
+    }
+
+    fn block(&mut self) {
+        self.blocked_until = Some(Instant::now() + RETRY_INTERVAL);
     }
 }
 
@@ -297,6 +326,7 @@ impl Planner {
                 sync.mapping = None;
                 sync.pending = false;
                 sync.portal = None;
+                sync.blocked_until = None;
                 if self.plan.accounts.iter().any(|a| a.link.is_some()) {
                     sync.warning = Some(
                         "Refresh paused. Enter your Personal key or unlink accounts to edit balances manually.".into(),
@@ -305,21 +335,27 @@ impl Planner {
             }
             Ok(Response::Portal { url, repairing }) => {
                 cx.open_url(&url);
-                let known = sync.known_accounts(&self.plan, repairing.as_deref());
                 sync.portal = Some(Portal {
                     started: Instant::now(),
                     awaiting_return: true,
-                    known,
+                    sign_in: repairing.map_or_else(|| sync.new_sign_in(&self.plan), SignIn::Repair),
                 });
-                sync.status =
-                    "Finish in your browser. We’ll check for accounts when you return.".into();
+                sync.status = if sync.blocked(Instant::now()) {
+                    "Finish in your browser, then choose Refresh accounts."
+                } else {
+                    "Finish in your browser. We’ll check for accounts when you return."
+                }
+                .into();
                 sync.schedule(PORTAL_INTERVAL);
             }
             Ok(Response::Accounts(report)) => self.received(report, cx),
             Err(error) | Ok(Response::RefreshFailed(error)) => {
                 tracing::warn!("Account refresh or setup failed");
                 sync.warning = Some(error.to_string());
-                if sync.awaiting_portal() && transient(error) {
+                if blocks_retry(error) {
+                    sync.block();
+                }
+                if sync.awaiting_portal() && transient(error) && !sync.blocked(Instant::now()) {
                     sync.status =
                         "Still waiting for Fidelity accounts. We’ll check again in a minute."
                             .into();
@@ -337,26 +373,24 @@ impl Planner {
         sync.warning = None;
         sync.replace = false;
         sync.mapping = None;
-        sync.portal.take_if(|portal| {
-            !portal.open(Instant::now())
-                || report
-                    .available
-                    .iter()
-                    .any(|account| !portal.known.contains(&account.id))
-        });
+        sync.portal
+            .take_if(|portal| !portal.open(Instant::now()) || portal.sign_in.delivered(&report));
+        let blocked = report.unavailable.iter().any(|a| blocks_retry(a.reason));
         sync.report = report;
         sync.pending = true;
-        sync.schedule(REFRESH_INTERVAL);
+        sync.blocked_until = None;
+        if blocked {
+            sync.block();
+        }
+        sync.schedule(match (blocked, &sync.portal) {
+            (true, _) => RETRY_INTERVAL,
+            (false, Some(_)) => PORTAL_INTERVAL,
+            (false, None) => REFRESH_INTERVAL,
+        });
         sync.status = if sync.portal.is_some() {
-            let unavailable = &sync.report.unavailable;
-            sync.schedule(if unavailable.iter().any(|a| blocks_retry(a.reason)) {
-                RETRY_INTERVAL
-            } else {
-                PORTAL_INTERVAL
-            });
             "Finish in your browser. Waiting for Fidelity accounts. You can also choose Refresh accounts.".into()
         } else if sync.report.available.is_empty() && sync.report.unavailable.is_empty() {
-            if sync.report.connected {
+            if sync.report.connected() {
                 "Connected. Account data isn’t ready yet. Choose Refresh accounts in a few minutes."
                     .into()
             } else if sync.report.repairs.is_empty() {
@@ -550,13 +584,12 @@ mod tests {
                 app.connections.portal = Some(Portal {
                     started: Instant::now().checked_sub(open_for).unwrap(),
                     awaiting_return: false,
-                    known: BTreeSet::new(),
+                    sign_in: first_login(),
                 });
+                app.connections.blocked_until = None;
                 let before = Instant::now();
                 app.finish_request(Ok(Response::RefreshFailed(error)), cx);
-                let next = app.connections.next.unwrap();
-                assert!(next >= before + expected, "{error:?}");
-                assert!(next <= Instant::now() + expected, "{error:?}");
+                assert_next(app, before, expected);
                 assert_eq!(
                     app.connections.status.contains("again in a minute"),
                     expected == PORTAL_INTERVAL,
@@ -567,11 +600,32 @@ mod tests {
         });
     }
 
+    fn first_login() -> SignIn {
+        SignIn::New {
+            logins: BTreeSet::new(),
+            accounts: BTreeSet::new(),
+        }
+    }
+
+    fn portal(repairing: Option<&str>) -> Result<Response, Error> {
+        Ok(Response::Portal {
+            url: "https://example.invalid".into(),
+            repairing: repairing.map(str::to_owned),
+        })
+    }
+
+    fn assert_next(app: &Planner, before: Instant, delay: Duration) {
+        let next = app.connections.next.unwrap();
+        assert!(next >= before + delay, "{delay:?}");
+        assert!(next <= Instant::now() + delay, "{delay:?}");
+    }
+
     fn remote(id: &str) -> RemoteAccount {
         RemoteAccount {
             raw_type: None,
             fingerprint: Some(id.into()),
             id: id.into(),
+            connection: format!("{id}-login"),
             name: id.into(),
             institution: "Fidelity".into(),
             balance: 100.,
@@ -597,7 +651,7 @@ mod tests {
         let portal = Portal {
             started,
             awaiting_return: false,
-            known: BTreeSet::new(),
+            sign_in: first_login(),
         };
         assert!(portal.open(started + PORTAL_TIMEOUT - Duration::from_nanos(1)));
         assert!(!portal.open(started + PORTAL_TIMEOUT));
@@ -639,7 +693,7 @@ mod tests {
                 app.connections.portal = Some(Portal {
                     started: Instant::now(),
                     awaiting_return: false,
-                    known: BTreeSet::new(),
+                    sign_in: first_login(),
                 });
                 let before = Instant::now();
                 app.received(
@@ -649,9 +703,7 @@ mod tests {
                     },
                     cx,
                 );
-                let next = app.connections.next.unwrap();
-                assert!(next >= before + expected, "{reason:?}");
-                assert!(next <= Instant::now() + expected, "{reason:?}");
+                assert_next(app, before, expected);
             }
         });
     }
@@ -667,12 +719,6 @@ mod tests {
             available: available.iter().copied().map(remote).collect(),
             unavailable,
             ..Default::default()
-        };
-        let portal = |repairing: Option<&str>| {
-            Ok(Response::Portal {
-                url: "https://example.invalid".into(),
-                repairing: repairing.map(str::to_owned),
-            })
         };
         planner.update(cx, |app, cx| {
             for first in [
@@ -690,15 +736,114 @@ mod tests {
                 assert!(!app.connections.awaiting_portal());
                 assert!(app.connections.next.unwrap() > Instant::now() + RETRY_INTERVAL);
             }
+        });
+    }
 
-            let [a, b] = ["a", "b"].map(|id| failed(id, Error::Disabled));
-            app.received(report(&[], vec![a, b.clone()]), cx);
-            app.finish_request(portal(Some("a-login")), cx);
-            app.finish_request(portal(Some("b-login")), cx);
-            app.received(report(&["a"], vec![b]), cx);
+    #[gpui_kit::test]
+    fn a_reconnect_waits_for_its_own_login(cx: &mut TestAppContext) {
+        cx.update(crate::design::init);
+        let (planner, cx) =
+            cx.add_window_view(|w, cx| Planner::new(crate::planner::today(), w, cx));
+        let report = |available: &[&str], unavailable| AccountReport {
+            logins: ["a-login".into(), "b-login".into()].into(),
+            available: available.iter().copied().map(remote).collect(),
+            unavailable,
+            ..Default::default()
+        };
+        planner.update(cx, |app, cx| {
+            app.plan.attach(&remote("b"), None).unwrap();
+            for listed in [vec![failed("b", Error::Disabled)], vec![]] {
+                app.received(report(&["a"], listed.clone()), cx);
+                app.finish_request(portal(Some("b-login")), cx);
+                app.received(report(&["a", "a-new"], listed), cx);
+                assert!(app.connections.awaiting_portal());
+                app.received(report(&["a", "b"], vec![]), cx);
+                assert!(!app.connections.awaiting_portal());
+            }
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_new_account_at_an_existing_login_does_not_end_the_wait_for_a_new_login(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(crate::design::init);
+        let (planner, cx) =
+            cx.add_window_view(|w, cx| Planner::new(crate::planner::today(), w, cx));
+        let report = |available: &[&str]| AccountReport {
+            logins: ["old-login".into()].into(),
+            available: available.iter().copied().map(remote).collect(),
+            ..Default::default()
+        };
+        planner.update(cx, |app, cx| {
+            app.received(report(&[]), cx);
+            app.finish_request(portal(None), cx);
+            app.received(report(&["old"]), cx);
             assert!(app.connections.awaiting_portal());
-            app.received(report(&["a", "b"], vec![]), cx);
+            app.received(report(&["old", "new"]), cx);
             assert!(!app.connections.awaiting_portal());
+        });
+    }
+
+    #[gpui_kit::test]
+    fn no_automatic_check_interrupts_a_half_hour_wait(cx: &mut TestAppContext) {
+        cx.update(crate::design::init);
+        let (planner, cx) =
+            cx.add_window_view(|w, cx| Planner::new(crate::planner::today(), w, cx));
+        planner.update(cx, |app, cx| {
+            let limited = || AccountReport {
+                unavailable: vec![failed("work", Error::RateLimited)],
+                ..Default::default()
+            };
+            app.finish_request(portal(None), cx);
+            let before = Instant::now();
+            app.received(limited(), cx);
+            assert!(!app.connections.check_on_return(Instant::now()));
+            assert_next(app, before, RETRY_INTERVAL);
+
+            app.finish_request(portal(None), cx);
+            assert!(app.connections.next.unwrap() >= before + RETRY_INTERVAL);
+            assert!(app.connections.status.contains("choose Refresh accounts"));
+            assert!(!app.connections.check_on_return(Instant::now()));
+            app.finish_request(Ok(Response::RefreshFailed(Error::Network)), cx);
+            assert!(app.connections.next.unwrap() >= before + RETRY_INTERVAL);
+            assert!(!app.connections.status.contains("again in a minute"));
+
+            let until = app.connections.blocked_until.unwrap();
+            assert!(app.connections.blocked(until - Duration::from_nanos(1)));
+            assert!(!app.connections.blocked(until));
+
+            app.received(AccountReport::default(), cx);
+            app.finish_request(portal(None), cx);
+            assert!(app.connections.status.contains("when you return"));
+            assert!(app.connections.check_on_return(Instant::now()));
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_blocked_balance_waits_half_an_hour_without_a_portal(cx: &mut TestAppContext) {
+        cx.update(crate::design::init);
+        let (planner, cx) =
+            cx.add_window_view(|w, cx| Planner::new(crate::planner::today(), w, cx));
+        planner.update(cx, |app, cx| {
+            for (reason, delay) in [
+                (Error::RateLimited, RETRY_INTERVAL),
+                (Error::Timeout, REFRESH_INTERVAL),
+            ] {
+                app.received(AccountReport::default(), cx);
+                app.finish_request(portal(None), cx);
+                let before = Instant::now();
+                app.received(
+                    AccountReport {
+                        available: vec![remote("new")],
+                        unavailable: vec![failed("work", reason)],
+                        ..Default::default()
+                    },
+                    cx,
+                );
+                assert!(!app.connections.awaiting_portal());
+                assert_next(app, before, delay);
+            }
         });
     }
 
@@ -715,17 +860,17 @@ mod tests {
             app.connections.portal = Some(Portal {
                 started: Instant::now(),
                 awaiting_return: true,
-                known: BTreeSet::new(),
+                sign_in: first_login(),
             });
             app.received(AccountReport::default(), cx);
-            assert!(app.connections.check_on_return());
-            assert!(!app.connections.check_on_return());
+            assert!(app.connections.check_on_return(Instant::now()));
+            assert!(!app.connections.check_on_return(Instant::now()));
             assert!(app.connections.status.contains("browser"));
             assert!(app.connections.next.unwrap() <= Instant::now() + Duration::from_secs(60));
             app.connections.portal = None;
             app.received(
                 AccountReport {
-                    connected: true,
+                    logins: ["login".into()].into(),
                     ..Default::default()
                 },
                 cx,

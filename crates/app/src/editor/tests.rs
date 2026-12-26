@@ -566,6 +566,7 @@ fn an_already_linked_import_cannot_be_submitted(cx: &mut TestAppContext) {
     let remote = retirement_sync::RemoteAccount {
         fingerprint: Some("existing".into()),
         id: "remote".into(),
+        connection: "login".into(),
         name: "Work plan".into(),
         raw_type: None,
         institution: "Fidelity".into(),
