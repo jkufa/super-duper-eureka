@@ -89,7 +89,8 @@ struct Covered {
 impl RenderOnce for Covered {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let state = self.state.read(cx);
-        if state.focus_handle(cx).is_focused(window) || state.value() == self.blank {
+        let editing = window.is_window_active() && state.focus_handle(cx).is_focused(window);
+        if editing || state.value() == self.blank {
             self.input
         } else {
             self.cover

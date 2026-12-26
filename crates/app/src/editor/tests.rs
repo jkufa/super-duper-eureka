@@ -899,9 +899,19 @@ fn typed_amounts_show_while_editing_and_hide_after_leaving_the_field(cx: &mut Te
     assert_eq!(editor.find("account-balance").value(), Some("83917"));
 
     editor.click("account-name");
+    editor.cx.deactivate_window();
+    assert_eq!(editor.find("account-balance").value(), Some(HIDDEN));
+    let tree = editor.cx.update(|window, _| window.debug_a11y_tree_json());
+    assert!(!tree.unwrap().contains("83917"));
+    editor.cx.update(|window, _| window.activate_window());
+    editor.cx.run_until_parked();
+    assert_eq!(editor.find("account-balance").value(), Some("83917"));
+    editor.press("end");
+    editor.cx.update(|window, cx| window.input("5", cx));
+
     editor.click("editor-save");
     let saved = editor.saved();
-    assert_eq!(saved.accounts[0].balance, 83_917.);
+    assert_eq!(saved.accounts[0].balance, 839_175.);
     assert_eq!(saved.accounts[0].contributions[0].amount, 64_253.);
 }
 
