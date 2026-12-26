@@ -11,6 +11,8 @@ use retirement_sync::{
 use crate::planner::Planner;
 
 const REFRESH_INTERVAL: Duration = Duration::from_secs(60 * 60 * 6);
+const RETRY_INTERVAL: Duration = Duration::from_secs(60 * 30);
+const PORTAL_INTERVAL: Duration = Duration::from_secs(60);
 const PORTAL_TIMEOUT: Duration = Duration::from_secs(600);
 
 struct Portal {
@@ -78,6 +80,12 @@ impl Connections {
         self.request.is_none() && self.next.is_some_and(|next| Instant::now() >= next)
     }
 
+    fn awaiting_portal(&self) -> bool {
+        self.portal
+            .as_ref()
+            .is_some_and(|portal| portal.started.elapsed() < PORTAL_TIMEOUT)
+    }
+
     fn schedule(&mut self, delay: Duration) {
         self.next = Some(Instant::now() + delay);
     }
@@ -96,6 +104,13 @@ enum Response {
     Portal(String),
     Accounts(AccountReport),
     RefreshFailed(Error),
+}
+
+fn transient(error: Error) -> bool {
+    matches!(
+        error,
+        Error::Network | Error::Timeout | Error::Service | Error::InvalidResponse
+    )
 }
 
 fn check_access(report: &AccountReport) -> Result<(), Error> {
@@ -248,13 +263,20 @@ impl Planner {
                 });
                 sync.status =
                     "Finish in your browser. We’ll check for accounts when you return.".into();
-                sync.schedule(Duration::from_secs(60));
+                sync.schedule(PORTAL_INTERVAL);
             }
             Ok(Response::Accounts(report)) => self.received(report, cx),
             Err(error) | Ok(Response::RefreshFailed(error)) => {
                 tracing::warn!("Account refresh or setup failed");
                 sync.warning = Some(error.to_string());
-                sync.schedule(Duration::from_secs(60 * 30));
+                if sync.awaiting_portal() && transient(error) {
+                    sync.status =
+                        "Still waiting for Fidelity accounts. We’ll check again in a minute."
+                            .into();
+                    sync.schedule(PORTAL_INTERVAL);
+                } else {
+                    sync.schedule(RETRY_INTERVAL);
+                }
             }
         }
     }
@@ -280,7 +302,7 @@ impl Planner {
         sync.pending = true;
         sync.schedule(REFRESH_INTERVAL);
         sync.status = if sync.portal.is_some() {
-            sync.schedule(Duration::from_secs(60));
+            sync.schedule(PORTAL_INTERVAL);
             "Finish in your browser. Waiting for Fidelity accounts. You can also choose Refresh accounts.".into()
         } else if sync.report.available.is_empty() && sync.report.unavailable.is_empty() {
             if sync.report.connected {
@@ -455,6 +477,43 @@ mod tests {
             app.received(AccountReport::default(), cx);
             assert!(app.connections.check_on_return());
             assert!(!app.connections.check_on_return());
+    #[gpui_kit::test]
+    fn a_brief_failure_during_the_portal_window_checks_again_within_a_minute(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(crate::design::init);
+        let (planner, cx) =
+            cx.add_window_view(|w, cx| Planner::new(crate::planner::today(), w, cx));
+        planner.update(cx, |app, cx| {
+            let expired = PORTAL_TIMEOUT + Duration::from_secs(1);
+            for (error, open_for, expected) in [
+                (Error::Network, Duration::ZERO, PORTAL_INTERVAL),
+                (Error::Timeout, Duration::ZERO, PORTAL_INTERVAL),
+                (Error::Service, Duration::ZERO, PORTAL_INTERVAL),
+                (Error::InvalidResponse, Duration::ZERO, PORTAL_INTERVAL),
+                (Error::RateLimited, Duration::ZERO, RETRY_INTERVAL),
+                (Error::Authentication, Duration::ZERO, RETRY_INTERVAL),
+                (Error::Network, expired, RETRY_INTERVAL),
+            ] {
+                app.connections.portal = Some(Portal {
+                    started: Instant::now().checked_sub(open_for).unwrap(),
+                    awaiting_return: false,
+                });
+                let before = Instant::now();
+                app.finish_request(Ok(Response::RefreshFailed(error)), cx);
+                let next = app.connections.next.unwrap();
+                assert!(next >= before + expected, "{error:?}");
+                assert!(next <= Instant::now() + expected, "{error:?}");
+                assert_eq!(
+                    app.connections.status.contains("again in a minute"),
+                    expected == PORTAL_INTERVAL,
+                    "{error:?}"
+                );
+                assert_eq!(app.connections.warning, Some(error.to_string()));
+            }
+        });
+    }
+
             assert!(app.connections.status.contains("browser"));
             assert!(app.connections.next.unwrap() <= Instant::now() + Duration::from_secs(60));
             app.connections.portal = None;
