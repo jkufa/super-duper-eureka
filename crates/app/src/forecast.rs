@@ -1,3 +1,4 @@
+use crate::amounts::Amounts;
 use crate::design::{ACCENT, Design, INK, LINE, LOSS, MUTED, PALE, PAPER};
 mod chart;
 mod data;
@@ -25,35 +26,6 @@ use results::Results;
 const MONTHS: [&str; 12] = [
     "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
 ];
-
-pub fn money(amount: f64) -> String {
-    grouped(amount, 0)
-}
-
-pub(crate) fn grouped(amount: f64, precision: usize) -> String {
-    if !amount.is_finite() {
-        return "—".into();
-    }
-    let digits = format!("{:.precision$}", amount.abs());
-    let whole = digits.find('.').unwrap_or(digits.len());
-    let negative = amount < 0. && digits.bytes().any(|byte| byte > b'0');
-    let mut text = String::from(if negative { "-$" } else { "$" });
-    for (i, ch) in digits.chars().enumerate() {
-        if i > 0 && i < whole && (whole - i).is_multiple_of(3) {
-            text.push(',');
-        }
-        text.push(ch);
-    }
-    text
-}
-
-fn amount_text(value: f64) -> String {
-    if value.abs() >= 1e12 {
-        format!("${value:.3e}")
-    } else {
-        money(value)
-    }
-}
 
 pub fn percent(rate: f64) -> String {
     let value = 100. * rate;
@@ -175,7 +147,7 @@ impl Forecast {
         cx.notify();
     }
 
-    fn summary(&self, design: Design) -> Div {
+    fn summary(&self, design: Design, amounts: Amounts) -> Div {
         let data = &self.projection;
         let totals = data.baseline.period(0..data.baseline.months.len());
         let estimated = data.accounts.iter().any(|account| data.estimated(account));
@@ -192,12 +164,21 @@ impl Forecast {
             .gap(px(24.))
             .children(
                 [
-                    metric(opening, amount_text(totals.opening), INK, None),
-                    metric("Contributions", amount_text(totals.deposits), INK, None),
+                    metric(opening, amounts.projected(totals.opening), INK, None),
+                    metric(
+                        "Contributions",
+                        amounts.projected(totals.deposits),
+                        INK,
+                        None,
+                    ),
                     metric(
                         "Interest",
-                        amount_text(totals.interest),
-                        if totals.interest < 0. { LOSS } else { ACCENT },
+                        amounts.projected(totals.interest),
+                        if amounts.shows_loss(totals.interest) {
+                            LOSS
+                        } else {
+                            ACCENT
+                        },
                         None,
                     ),
                     metric(
@@ -221,7 +202,7 @@ impl Forecast {
             )
     }
 
-    fn breakdown(&self, design: Design) -> Div {
+    fn breakdown(&self, design: Design, amounts: Amounts) -> Div {
         let data = &self.projection;
         let total = data.baseline.closing();
         let cell = || div().flex_1().min_w_0().text_right().truncate();
@@ -253,14 +234,14 @@ impl Forecast {
                 let description = format!(
                     "{}, starting balance {}{}, annual return {}, final share {}, projected {}",
                     account.name(),
-                    amount_text(holding.balances[0]),
+                    amounts.projected(holding.balances[0]),
                     estimate
                         .as_ref()
                         .map(|text| format!(", {text}"))
                         .unwrap_or_default(),
                     percent(holding.rate),
                     fraction_text,
-                    amount_text(closing)
+                    amounts.projected(closing)
                 );
                 row()
                     .id(format!("breakdown-{}", account.id()))
@@ -286,7 +267,7 @@ impl Forecast {
                                     }),
                             ),
                     )
-                    .child(cell().child(amount_text(holding.balances[0])))
+                    .child(cell().child(amounts.projected(holding.balances[0])))
                     .child(cell().child(percent(holding.rate)))
                     .child(
                         row()
@@ -309,7 +290,7 @@ impl Forecast {
                     .child(
                         cell()
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child(amount_text(closing)),
+                            .child(amounts.projected(closing)),
                     )
             }))
     }
@@ -358,6 +339,7 @@ impl Render for Forecast {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let data = &self.projection;
         let design = self.chart.read(cx).design;
+        let amounts = Amounts::of(cx);
         column()
             .id("forecast")
             .test_support()
@@ -385,9 +367,11 @@ impl Render for Forecast {
                     column()
                         .flex_none()
                         .child(self.chart.clone())
-                        .child(self.summary(design)),
+                        .child(self.summary(design, amounts)),
                 )
-                .when(data.portfolio, |view| view.child(self.breakdown(design)))
+                .when(data.portfolio, |view| {
+                    view.child(self.breakdown(design, amounts))
+                })
                 .child(self.results.render(data, design, cx))
             })
     }

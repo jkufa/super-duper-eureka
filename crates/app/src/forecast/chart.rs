@@ -13,8 +13,8 @@ use gpui_kit::{
 mod allocation;
 
 use super::{
-    ACCENT, Design, INK, LINE, MONTHS, MUTED, amount_text, choice, column, data::Projection,
-    date_text, label, percent, row, switch,
+    ACCENT, Amounts, Design, INK, LINE, MONTHS, MUTED, choice, column, data::Projection, date_text,
+    label, percent, row, switch,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -163,7 +163,7 @@ impl Chart {
         }))
     }
 
-    fn plot(&self) -> CrosshairChart {
+    fn plot(&self, amounts: Amounts) -> CrosshairChart {
         let ceiling = upper_bound(
             self.layers
                 .iter()
@@ -197,8 +197,10 @@ impl Chart {
             .y_axis(true)
             .y_domain(0., ceiling)
             .y_padding(0., 0.)
-            .y_tick_format(axis_money)
-            .tooltip_content(move |&index, _, _| tooltip(&data, &layers, mode, index, design));
+            .y_tick_format(move |value| amounts.tick(value))
+            .tooltip_content(move |&index, _, _| {
+                tooltip(&data, &layers, mode, index, design, amounts)
+            });
         let chart = self
             .layers
             .iter()
@@ -231,13 +233,14 @@ impl Chart {
 
     fn header(&self, window: &Window, cx: &Context<Self>) -> Div {
         let data = &self.data;
-        let balance = amount_text(data.baseline.closing());
+        let amounts = Amounts::of(cx);
+        let balance = amounts.projected(data.baseline.closing());
         let heading = format!(
             "Projected balance on {}",
             date_text(data.scenario.end_date())
         );
         let range = (data.scenario.interest().variance() > 0.).then(|| {
-            let text = range_text(data);
+            let text = range_text(data, amounts);
             label()
                 .id("forecast-range")
                 .role(Role::Label)
@@ -246,9 +249,9 @@ impl Chart {
         });
         let mosaic = self.design == Design::Mosaic;
         let size = match self.design {
-            Design::Index if balance.len() > 13 => 32.,
+            Design::Index if balance.chars().count() > 13 => 32.,
             Design::Index => 46.,
-            Design::Mosaic => match balance.len() {
+            Design::Mosaic => match balance.chars().count() {
                 0..=10 if !crate::design::compact(window) => 64.,
                 0..=10 => 52.,
                 11..=13 if !crate::design::compact(window) => 48.,
@@ -332,7 +335,7 @@ impl Chart {
                     .child(header)
                     .min_h(px(side * 2.))
                     .when(self.mode == Mode::Range, |hero| {
-                        hero.child(self.range_balances(side))
+                        hero.child(self.range_balances(side, amounts))
                     })
                     .when(!shares.is_empty(), |hero| {
                         hero.child(self.allocation(&shares, side, cx))
@@ -367,7 +370,7 @@ impl Render for Chart {
                 .h(px(height))
                 .mt(px(above))
                 .mb(px(below))
-                .child(self.plot()),
+                .child(self.plot(Amounts::of(cx))),
         )
     }
 }
@@ -458,12 +461,12 @@ fn layers(data: &Projection, mode: Mode, design: Design) -> Rc<[Layer]> {
     layers.into()
 }
 
-fn range_text(data: &Projection) -> String {
+fn range_text(data: &Projection, amounts: Amounts) -> String {
     let variance = data.scenario.interest().variance() * 100.;
     let range = format!(
         "{} – {}",
-        amount_text(data.lower.closing()),
-        amount_text(data.higher.closing())
+        amounts.projected(data.lower.closing()),
+        amounts.projected(data.higher.closing())
     );
     if !(0.0001..1e6).contains(&variance) {
         return format!("Projected range of {range}");
@@ -506,27 +509,13 @@ fn upper_bound(peak: f64) -> f64 {
     (tick * scale * 4.).min(f64::MAX)
 }
 
-fn axis_money(value: f64) -> String {
-    if value >= 1e15 {
-        return format!("${value:.2e}");
-    }
-    let (unit, suffix) = [(1e12, "T"), (1e9, "B"), (1e6, "M"), (1e3, "K")]
-        .into_iter()
-        .find(|(unit, _)| value >= *unit)
-        .unwrap_or((1., ""));
-    let number = format!("{:.3}", value / unit);
-    format!(
-        "${}{suffix}",
-        number.trim_end_matches('0').trim_end_matches('.')
-    )
-}
-
 fn tooltip(
     data: &Projection,
     layers: &[Layer],
     mode: Mode,
     index: usize,
     design: Design,
+    amounts: Amounts,
 ) -> impl IntoElement + use<> {
     let months = &data.baseline.months;
     let when = if index == 0 {
@@ -548,10 +537,11 @@ fn tooltip(
     } else {
         ("Annual return".into(), data.rate)
     };
+    let balance = amounts.projected(data.baseline.balance(index));
     column()
         .id("forecast-tooltip")
         .role(Role::Tooltip)
-        .aria_label(when.clone())
+        .aria_label(format!("{when}, {balance}"))
         .test_support()
         .w(px(224.))
         .p(px(4.))
@@ -564,7 +554,7 @@ fn tooltip(
                 .justify_between()
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(when)
-                .child(amount_text(data.baseline.balance(index))),
+                .child(balance),
         )
         .when(layers.len() > 1, |view| {
             view.children(layers.iter().map(|layer| {
@@ -578,7 +568,7 @@ fn tooltip(
                             .truncate()
                             .child(layer.name.to_owned()),
                     )
-                    .child(amount_text(layer.amounts[index]))
+                    .child(amounts.projected(layer.amounts[index]))
             }))
         })
         .when(mode != Mode::Growth && index > 0, |view| {
@@ -586,7 +576,7 @@ fn tooltip(
                 row()
                     .justify_between()
                     .child(label().child("Contributions"))
-                    .child(amount_text(data.baseline.months[index - 1].contributions())),
+                    .child(amounts.projected(data.baseline.months[index - 1].contributions())),
             )
         })
         .child(
@@ -603,7 +593,7 @@ fn tooltip(
 #[cfg(test)]
 mod tests {
     use super::super::tests::{file, scenario};
-    use super::{Chart, Mode, Projection, axis_money, upper_bound};
+    use super::{Chart, Mode, Projection, upper_bound};
     use serde_json::json;
 
     #[gpui_kit::test]
@@ -614,7 +604,8 @@ mod tests {
         cx.update(crate::design::init);
         cx.update(|cx| {
             let data = Projection::new(scenario(file()), None).unwrap();
-            let plot = Chart::new(data.into(), crate::design::Design::Index).plot();
+            let plot =
+                Chart::new(data.into(), crate::design::Design::Index).plot(super::Amounts::Shown);
             let bounds = Bounds::new(point(px(0.), px(0.)), size(px(700.), px(250.)));
             let cursor = bounds.center();
             let state = plot.tooltip_state(cursor, bounds, cx).unwrap();
@@ -666,11 +657,7 @@ mod tests {
     }
 
     #[test]
-    fn dollar_ticks_preserve_fractional_units_and_cover_the_peak() {
-        assert_eq!(axis_money(0.), "$0");
-        assert_eq!(axis_money(12.5), "$12.5");
-        assert_eq!(axis_money(500_000.), "$500K");
-        assert_eq!(axis_money(1_250_000.), "$1.25M");
+    fn chart_ceiling_covers_the_peak() {
         for peak in [0., 0.01, 1000., 3_000_119., f64::MAX] {
             let bound = upper_bound(peak);
             assert!(bound.is_finite() && bound > 0. && bound >= peak);

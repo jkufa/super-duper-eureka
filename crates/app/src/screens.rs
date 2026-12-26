@@ -68,6 +68,11 @@ pub fn run() -> gpui_kit::Result<()> {
         ("import", None),
         ("customize", Some("customize-retirement")),
         ("manual", Some("editor-cancel")),
+        ("settings", Some("editor-cancel")),
+        ("obfuscated", Some("obfuscate")),
+        ("obfuscated-mosaic", None),
+        ("obfuscated-account", None),
+        ("obfuscated-editor", Some("edit-account")),
     ] {
         cx.update_window(handle.into(), |_, window, cx| {
             window.render_frame(cx);
@@ -102,12 +107,24 @@ pub fn run() -> gpui_kit::Result<()> {
                     window.click("rule-biweekly", cx);
                 }
                 "manual" => window.click("add-account", cx),
+                "settings" => {
+                    app.update(cx, Planner::demo);
+                    window.render_frame(cx);
+                    window.click("settings", cx);
+                }
+                "obfuscated" => window.click("settings-done", cx),
+                "obfuscated-mosaic" => app.update(cx, |p, cx| {
+                    p.choose_design(crate::design::Design::Mosaic, cx)
+                }),
+                "obfuscated-account" => app.update(cx, |p, cx| {
+                    p.select(Some(p.plan.accounts[1].id.clone()), cx)
+                }),
                 _ => {}
             }
             window.render_frame(cx);
             match screen {
                 "portfolio" => window.hover("forecast-total", cx),
-                "hover" => window.hover("forecast-plot", cx),
+                "hover" | "obfuscated" | "obfuscated-mosaic" => window.hover("forecast-plot", cx),
                 _ => {}
             }
         })?;

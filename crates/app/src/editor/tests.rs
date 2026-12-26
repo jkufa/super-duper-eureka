@@ -11,6 +11,7 @@ use retirement_core::scenario::{
 };
 
 use super::{Edit, Editor, EditorEvent};
+use crate::amounts::Amounts;
 use crate::model::{Growth, Link, Plan, Timing};
 
 fn today() -> CalendarDate {
@@ -37,8 +38,13 @@ struct WindowTest<'a> {
 
 impl<'a> WindowTest<'a> {
     fn open(cx: &'a mut TestAppContext, edit: Edit, plan: &Plan) -> Self {
+        Self::open_with(cx, edit, plan, Amounts::Shown)
+    }
+
+    fn open_with(cx: &'a mut TestAppContext, edit: Edit, plan: &Plan, amounts: Amounts) -> Self {
         cx.update(|cx| {
             crate::design::init(cx);
+            cx.set_global(amounts);
             cx.set_reduce_motion(true);
         });
         let events = Rc::new(RefCell::new(vec![]));
@@ -624,7 +630,7 @@ fn choosing_paydays_updates_the_preview_and_saves_the_first_payday(cx: &mut Test
     assert_eq!(rule.start_date.as_deref(), Some("2027-01-08"));
     assert_eq!(rule.timing, Timing::Biweekly {});
     assert_eq!(rule.salary_basis, Some(SalaryBasis::PerContribution));
-    assert_eq!(rule.description(), "Biweekly · 12% of salary");
+    assert_eq!(rule.description(Amounts::Shown), "Biweekly · 12% of salary");
 }
 
 #[gpui_kit::test]
@@ -708,7 +714,7 @@ fn switching_an_older_monthly_rule_to_biweekly_uses_actual_paydays(cx: &mut Test
         .map(|deposit| {
             (
                 deposit.date().to_string(),
-                crate::forecast::grouped(deposit.amount(), 2),
+                Amounts::Shown.cents(deposit.amount()),
             )
         })
         .collect();
@@ -807,4 +813,64 @@ fn salary_preview_distinguishes_zero_from_invalid_salary_settings(cx: &mut TestA
         editor.click("rule-salary");
         assert_eq!(editor.find("salary-preview").label(), Some(message));
     }
+}
+
+#[gpui_kit::test]
+fn concealed_salary_is_read_only_and_saves_unchanged(cx: &mut TestAppContext) {
+    let mut plan = Plan::example(today());
+    plan.salary.annual_base = 123_456.78;
+    let mut editor = WindowTest::open_with(cx, Edit::Assumptions, &plan, Amounts::Hidden);
+    assert_eq!(editor.find("plan-salary").value(), Some("••••••"));
+    editor.fill("plan-salary", "1");
+    assert_eq!(editor.find("plan-salary").value(), Some("••••••"));
+    editor.fill("plan-rate", "7");
+    editor.click("editor-save");
+    plan.interest.annual_rate = 0.07;
+    assert_eq!(editor.saved(), plan);
+}
+
+#[gpui_kit::test]
+fn concealed_balance_is_read_only_and_saves_unchanged(cx: &mut TestAppContext) {
+    let mut plan = Plan::example(today());
+    let edit = Edit::Account(Some(plan.accounts[0].id.clone()));
+    let mut editor = WindowTest::open_with(cx, edit, &plan, Amounts::Hidden);
+    editor.fill("account-balance", "1");
+    assert_eq!(editor.find("account-balance").value(), Some("••••••"));
+    editor.fill("account-name", "Renamed");
+    editor.click("editor-save");
+    plan.accounts[0].name = "Renamed".into();
+    assert_eq!(editor.saved(), plan);
+}
+
+#[gpui_kit::test]
+fn concealed_deposit_and_growth_save_unchanged(cx: &mut TestAppContext) {
+    let mut plan = Plan::example(today());
+    let rule = &mut plan.accounts[0].contributions[0];
+    rule.contribution_type = ContributionType::Flat;
+    rule.amount = 512.25;
+    rule.salary_basis = None;
+    rule.start_date = Some("2026-12-31".into());
+    rule.growth = Some(Growth {
+        kind: GrowthKind::Flat,
+        amount: 25.5,
+        cadence: GrowthCadence::Annual,
+    });
+    let edit = edit_first_rule(&plan);
+    let mut editor = WindowTest::open_with(cx, edit, &plan, Amounts::Hidden);
+    editor.fill("rule-dollars", "1");
+    editor.fill("rule-increase", "1");
+    assert_eq!(editor.find("rule-dollars").value(), Some("••••••"));
+    assert_eq!(editor.find("rule-increase").value(), Some("••••••"));
+    editor.click("editor-save");
+    assert_eq!(editor.saved(), plan);
+}
+
+#[gpui_kit::test]
+fn new_amounts_stay_editable_in_obfuscate_mode(cx: &mut TestAppContext) {
+    let plan = Plan::empty(today());
+    let mut editor = WindowTest::open_with(cx, Edit::Account(None), &plan, Amounts::Hidden);
+    editor.fill("account-name", "Demo");
+    editor.fill("account-balance", "250");
+    editor.click("editor-save");
+    assert_eq!(editor.saved().accounts[0].balance, 250.);
 }

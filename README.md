@@ -27,6 +27,10 @@ In Mosaic, open the example to explore a sample plan. Hover over a tile or its l
 
 Run `cargo run --locked -p retirement-app --features mosaic-preview` for an offline session with fixed example accounts and temporary edits. This build skips saved plans, Keychain and Fidelity connections.
 
+## Show the app without your balances
+
+Open **Settings** (⌘,) and turn on **Obfuscate mode** to replace every dollar amount with dots. Account names, percentages, dates and chart shapes stay visible. The choice persists until you turn it off.
+
 ## Build on macOS
 
 Install Xcode, CMake, the pinned Rust toolchain and the tools in the [justfile](justfile). If Xcode lacks the Metal compiler, run `xcodebuild -downloadComponent MetalToolchain`.

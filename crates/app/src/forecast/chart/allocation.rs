@@ -62,7 +62,7 @@ impl Chart {
             .children(BLOCKS.map(|line| row().children(line.map(block))))
     }
 
-    pub(super) fn range_balances(&self, side: f32) -> Div {
+    pub(super) fn range_balances(&self, side: f32, amounts: Amounts) -> Div {
         column()
             .w(px(side * 5.))
             .gap(px(10.))
@@ -76,7 +76,7 @@ impl Chart {
                         div()
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_size(px(18.))
-                            .child(amount_text(closing)),
+                            .child(amounts.projected(closing)),
                     )
             }))
     }

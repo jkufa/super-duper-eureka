@@ -11,6 +11,7 @@ use gpui_kit::{App, Context, Div, Entity, FontWeight, SharedString, Window, div,
 use retirement_core::date::CalendarDate;
 
 use super::Editor;
+use crate::amounts::{Amounts, HIDDEN};
 
 pub(super) const DATE: &str = "YYYY-MM-DD";
 
@@ -44,6 +45,7 @@ impl Problem {
 pub(super) struct Field {
     pub id: &'static str,
     state: Entity<InputState>,
+    concealed: Option<String>,
 }
 
 impl Field {
@@ -65,7 +67,32 @@ impl Field {
             }
         })
         .detach();
-        Self { id, state }
+        Self {
+            id,
+            state,
+            concealed: None,
+        }
+    }
+
+    pub fn dollars(
+        id: &'static str,
+        saved: Option<f64>,
+        blank: &'static str,
+        window: &mut Window,
+        cx: &mut Context<Editor>,
+    ) -> Self {
+        match (saved, Amounts::of(cx)) {
+            (Some(amount), Amounts::Hidden) => Self {
+                concealed: Some(amount.to_string()),
+                ..Self::new(id, HIDDEN, "0", window, cx)
+            },
+            (Some(amount), Amounts::Shown) => Self::new(id, amount.to_string(), "0", window, cx),
+            (None, _) => Self::new(id, blank, "0", window, cx),
+        }
+    }
+
+    pub fn concealed(&self) -> bool {
+        self.concealed.is_some()
     }
 
     pub fn focus(&self, window: &mut Window, cx: &mut App) {
@@ -81,7 +108,9 @@ impl Field {
     }
 
     pub fn text(&self, cx: &App) -> String {
-        self.state.read(cx).value().trim().to_owned()
+        self.concealed
+            .clone()
+            .unwrap_or_else(|| self.state.read(cx).value().trim().to_owned())
     }
 
     pub fn invalid(&self, message: impl Into<String>) -> Problem {
@@ -138,6 +167,12 @@ impl Field {
             .aria_label(label)
             .h(px(33.))
             .text_size(px(14.))
+            .when(self.concealed(), |input| {
+                input
+                    .readonly(true)
+                    .bg(rgb(crate::design::CANVAS))
+                    .text_color(rgb(MUTED))
+            })
             .when(invalid == Some(self.id), |input| {
                 input
                     .focus_bordered(false)

@@ -1,11 +1,12 @@
 use crate::design::{ACCENT, Design, INK, LINE, MUTED, PAPER, SELECTED, WARN, mosaic};
 mod fidelity;
 mod portfolio;
+mod settings;
 mod welcome;
 
 use crate::{
+    amounts::Amounts,
     editor::Edit,
-    forecast::money,
     planner::{Change, Overlay, Planner},
 };
 use gpui_kit::component::{
@@ -123,6 +124,7 @@ fn navigation(id: &'static str, icon: IconName, text: &'static str, selected: bo
 impl Planner {
     fn sidebar(&self, cx: &Context<Self>) -> Div {
         let ready = self.suggestions().count();
+        let amounts = Amounts::of(cx);
         let overview = self.selected.is_none() && !self.show_connections;
         col()
             .flex_none()
@@ -188,7 +190,7 @@ impl Planner {
                     })
                     .children(self.plan.accounts.iter().enumerate().map(|(i, a)| {
                         let id = a.id.to_owned();
-                        let balance = money(a.balance);
+                        let balance = amounts.dollars(a.balance);
                         let selected =
                             self.selected.as_ref() == Some(&id) && !self.show_connections;
                         let state = if !a.included {
@@ -326,7 +328,12 @@ impl Planner {
                             )
                             .on_click(cx.listener(|this, _, _, cx| this.browse(cx))),
                         )
-                    }),
+                    })
+                    .child(
+                        navigation("settings", IconName::Settings, "Settings", false).on_click(
+                            cx.listener(|this, _, window, cx| this.open_settings(window, cx)),
+                        ),
+                    ),
             )
     }
 
@@ -337,6 +344,7 @@ impl Planner {
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
         let (heading, message, button) = change.prompt();
+        let amounts = Amounts::of(cx);
         let message = if let Change::Attach { remote, local } = change
             && let Some(source) = self
                 .connections
@@ -349,10 +357,10 @@ impl Planner {
             format!(
                 "Replace {} ({} on {}) with {} ({} fetched {})? Your contribution rules, account name and return assumptions stay the same.",
                 target.name,
-                money(target.balance),
+                amounts.dollars(target.balance),
                 target.balance_as_of,
                 source.name,
-                money(source.balance),
+                amounts.dollars(source.balance),
                 source.as_of
             )
         } else {
@@ -369,9 +377,7 @@ impl Planner {
             .w(px(436.))
             .on_key_down(cx.listener(|this, event: &gpui_kit::KeyDownEvent, _, cx| {
                 if event.keystroke.key == "escape" {
-                    this.overlay = None;
-                    this.apply_pending(cx);
-                    cx.notify();
+                    this.dismiss(cx);
                     cx.stop_propagation();
                 }
             }))
@@ -380,13 +386,11 @@ impl Planner {
             .child(
                 row()
                     .justify_end()
-                    .child(Button::new("cancel").label("Cancel").on_click(cx.listener(
-                        |this, _, _, cx| {
-                            this.overlay = None;
-                            this.apply_pending(cx);
-                            cx.notify();
-                        },
-                    )))
+                    .child(
+                        Button::new("cancel")
+                            .label("Cancel")
+                            .on_click(cx.listener(|this, _, _, cx| this.dismiss(cx))),
+                    )
                     .child(
                         Button::new("confirm")
                             .label(button)
@@ -459,6 +463,7 @@ impl Render for Planner {
                     Overlay::Confirm(change, focus) => {
                         self.confirmation(change, focus, cx).into_any_element()
                     }
+                    Overlay::Settings(focus) => self.settings(focus, cx).into_any_element(),
                 };
                 base.child(
                     col()

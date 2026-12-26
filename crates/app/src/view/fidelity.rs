@@ -217,10 +217,11 @@ impl Planner {
     }
 
     fn remote(&self, remote: &RemoteAccount, cx: &Context<Self>) -> Div {
+        let amounts = Amounts::of(cx);
         let description = format!(
             "{}, {}, fetched {}",
             remote.name,
-            money(remote.balance),
+            amounts.dollars(remote.balance),
             remote.as_of
         );
         let id = remote.id.to_owned();
@@ -249,7 +250,7 @@ impl Planner {
                             })
                             .child(muted().child(format!(
                                 "{}   ·   Fetched {}",
-                                money(remote.balance),
+                                amounts.dollars(remote.balance),
                                 remote.as_of
                             ))),
                     )
@@ -336,11 +337,15 @@ impl Planner {
                             let remote = remote.id.to_owned();
                             Button::new(SharedString::from(format!("link-{remote}-{local}")))
                                 .disabled(disabled)
-                                .label(format!("Link to {} · {}", a.name, money(a.balance)))
+                                .label(format!(
+                                    "Link to {} · {}",
+                                    a.name,
+                                    amounts.dollars(a.balance)
+                                ))
                                 .accessibility_label(format!(
                                     "Link {description} to {}, {}",
                                     a.name,
-                                    money(a.balance)
+                                    amounts.dollars(a.balance)
                                 ))
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     this.confirm(

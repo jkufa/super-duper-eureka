@@ -21,7 +21,7 @@ use retirement_core::date::CalendarDate;
 use crate::model::Plan;
 use account::AccountForm;
 use assumptions::Assumptions;
-use controls::{ACCENT, INK, LINE, MUTED, Problem, row};
+use controls::{ACCENT, INK, LINE, MUTED, Problem, hint, row};
 use rule::RuleForm;
 
 pub enum Edit {
@@ -44,6 +44,17 @@ enum Form {
     Account(AccountForm),
     Rule(Box<RuleForm>),
     Missing,
+}
+
+impl Form {
+    fn conceals(&self) -> bool {
+        match self {
+            Self::Assumptions(fields) => fields.conceals(),
+            Self::Account(fields) => fields.conceals(),
+            Self::Rule(fields) => fields.conceals(),
+            Self::Missing => false,
+        }
+    }
 }
 
 type Rows = Vec<(&'static str, Div)>;
@@ -165,12 +176,21 @@ impl Editor {
             .as_ref()
             .and_then(|problem| problem.field.as_ref())
             .map(|field| field.id);
-        let rows = match &self.form {
+        let mut rows = match &self.form {
             Form::Assumptions(fields) => fields.rows(invalid, self.today, cx),
             Form::Account(fields) => fields.rows(invalid, cx),
             Form::Rule(fields) => fields.rows(invalid, cx),
             Form::Missing => vec![("missing-item", div().child(Problem::missing().message))],
         };
+        if self.form.conceals() {
+            rows.insert(
+                0,
+                (
+                    "hidden-amounts",
+                    hint("Saved amounts are hidden. To view or edit them, turn off Obfuscate mode in Settings."),
+                ),
+            );
+        }
         let row_padding = if rows.len() >= 8 { px(4.) } else { px(7.) };
         self.row_order = rows.iter().map(|(id, _)| *id).collect();
         div()

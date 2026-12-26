@@ -54,9 +54,9 @@ impl AccountForm {
             ),
             linked: account.is_some_and(|a| a.link.is_some()),
             kind: account.map_or(AccountKind::Pretax, |a| a.kind),
-            balance: Field::new(
+            balance: Field::dollars(
                 "account-balance",
-                account.map_or(0., |a| a.balance).to_string(),
+                account.map(|a| a.balance),
                 "0",
                 window,
                 cx,
@@ -80,6 +80,10 @@ impl AccountForm {
             ),
             included: account.is_none_or(|a| a.included),
         }
+    }
+
+    pub fn conceals(&self) -> bool {
+        self.balance.concealed()
     }
 
     pub fn creating(&self) -> bool {

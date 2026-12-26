@@ -47,9 +47,9 @@ impl Assumptions {
                 cx,
             ),
             compounding: plan.interest.compounding,
-            salary: Field::new(
+            salary: Field::dollars(
                 "plan-salary",
-                plan.salary.annual_base.to_string(),
+                Some(plan.salary.annual_base),
                 "0",
                 window,
                 cx,
@@ -69,6 +69,10 @@ impl Assumptions {
                 cx,
             ),
         }
+    }
+
+    pub fn conceals(&self) -> bool {
+        self.salary.concealed()
     }
 
     pub fn horizon(&self) -> &Field {

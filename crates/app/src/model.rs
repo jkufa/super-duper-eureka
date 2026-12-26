@@ -7,6 +7,8 @@ use retirement_core::scenario::{
 use retirement_sync::RemoteAccount;
 use serde::{Deserialize, Serialize};
 
+use crate::amounts::Amounts;
+
 pub fn new_id() -> String {
     uuid::Uuid::new_v4().to_string()
 }
@@ -421,9 +423,9 @@ impl Rule {
         }
     }
 
-    pub fn description(&self) -> String {
+    pub fn description(&self, amounts: Amounts) -> String {
         let amount = match self.contribution_type {
-            ContributionType::Flat => format!("${:.2}", self.amount),
+            ContributionType::Flat => amounts.cents(self.amount),
             ContributionType::SalaryPercent => {
                 let basis = basis_label(
                     self.salary_basis

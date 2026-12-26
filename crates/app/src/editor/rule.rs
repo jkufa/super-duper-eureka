@@ -8,7 +8,7 @@ use retirement_core::scenario::{
 
 use super::controls::{ACCENT, Choice, DATE, Field, Picker, Problem, Unit, hint, row, segments};
 use super::{Editor, Form, Rows};
-use crate::forecast::grouped;
+use crate::amounts::Amounts;
 use crate::model::{Growth, Plan, Rule, Timing, basis_label, new_id};
 
 #[derive(Clone, Copy, PartialEq)]
@@ -97,8 +97,7 @@ impl RuleForm {
         };
         let amount = |kind| {
             rule.filter(|r| r.contribution_type == kind)
-                .map(|r| r.amount.to_string())
-                .unwrap_or_default()
+                .map(|r| r.amount)
         };
         let saved_basis = rule
             .filter(|r| r.contribution_type == ContributionType::SalaryPercent)
@@ -110,9 +109,9 @@ impl RuleForm {
                     g.kind == kind
                         && base.is_none_or(|k| rule.is_some_and(|r| r.contribution_type == k))
                 })
-                .map(|g| g.amount.to_string())
-                .unwrap_or_default()
+                .map(|g| g.amount)
         };
+        let text = |amount: Option<f64>| amount.map(|n| n.to_string()).unwrap_or_default();
         let start = rule.map_or_else(
             || today.to_string(),
             |r| r.start_date.clone().unwrap_or_default(),
@@ -131,16 +130,16 @@ impl RuleForm {
             ),
             enabled: rule.is_none_or(|r| r.enabled),
             kind: rule.map_or(ContributionType::Flat, |r| r.contribution_type),
-            dollars: Field::new(
+            dollars: Field::dollars(
                 "rule-dollars",
                 amount(ContributionType::Flat),
-                "0",
+                "",
                 window,
                 cx,
             ),
             share: Field::new(
                 "rule-share",
-                amount(ContributionType::SalaryPercent),
+                text(amount(ContributionType::SalaryPercent)),
                 "0",
                 window,
                 cx,
@@ -161,29 +160,36 @@ impl RuleForm {
             start: Field::new("rule-start", start, DATE, window, cx),
             end: Field::new("rule-end", end, DATE, window, cx),
             growth: growth.map(|g| g.kind),
-            dollars_growth: Field::new(
+            dollars_growth: Field::dollars(
                 "rule-increase",
                 amount_for(GrowthKind::Flat, Some(ContributionType::Flat)),
-                "0",
+                "",
                 window,
                 cx,
             ),
             points_growth: Field::new(
                 "rule-increase",
-                amount_for(GrowthKind::Flat, Some(ContributionType::SalaryPercent)),
+                text(amount_for(
+                    GrowthKind::Flat,
+                    Some(ContributionType::SalaryPercent),
+                )),
                 "0",
                 window,
                 cx,
             ),
             percent_growth: Field::new(
                 "rule-increase",
-                amount_for(GrowthKind::Percent, None),
+                text(amount_for(GrowthKind::Percent, None)),
                 "0",
                 window,
                 cx,
             ),
             cadence: growth.map_or(GrowthCadence::Annual, |g| g.cadence),
         })
+    }
+
+    pub fn conceals(&self) -> bool {
+        self.dollars.concealed() || self.dollars_growth.concealed()
     }
 
     fn set_frequency(&mut self, frequency: Frequency, window: &mut Window, cx: &mut App) {
@@ -488,13 +494,14 @@ impl RuleForm {
         else {
             return "Amount too large to preview.".into();
         };
-        let amount = grouped(deposit, 2);
+        let amounts = Amounts::of(cx);
+        let amount = amounts.cents(deposit);
         match self.frequency {
             Frequency::Once => format!("{amount} once at base salary"),
             Frequency::Annual => format!("{amount} per year at base salary"),
             _ => format!(
                 "{amount} per deposit · {} per year ({} deposits at base salary)",
-                grouped(annual, 2),
+                amounts.cents(annual),
                 self.frequency.periods()
             ),
         }

@@ -202,6 +202,7 @@ impl Planner {
         let id = rule.id.to_owned();
         let remove = id.to_owned();
         let toggle = id.to_owned();
+        let description = rule.description(Amounts::of(cx));
         let verb = if rule.enabled { "Pause" } else { "Resume" };
         row()
             .bg(rgb(crate::design::CANVAS))
@@ -213,7 +214,7 @@ impl Planner {
                     .flex_1()
                     .min_w_0()
                     .child(label().truncate().child(rule.name.to_owned()))
-                    .child(muted().child(rule.description())),
+                    .child(muted().child(description.clone())),
             )
             .child(
                 Button::new(SharedString::from(format!("toggle-{id}")))
@@ -225,7 +226,7 @@ impl Planner {
                         IconName::Play
                     })
                     .label(verb)
-                    .accessibility_label(format!("{verb} {}, {}", rule.name, rule.description()))
+                    .accessibility_label(format!("{verb} {}, {description}", rule.name))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         let mut plan = this.plan.clone();
                         if let Some(r) = plan
@@ -243,7 +244,7 @@ impl Planner {
                 Button::new(SharedString::from(format!("edit-{id}")))
                     .small()
                     .label("Edit")
-                    .accessibility_label(format!("Edit {}, {}", rule.name, rule.description()))
+                    .accessibility_label(format!("Edit {}, {description}", rule.name))
                     .on_click(cx.listener(move |this, _, w, cx| {
                         this.edit(
                             Edit::Rule {
@@ -260,7 +261,7 @@ impl Planner {
                     .small()
                     .ghost()
                     .label("Delete")
-                    .accessibility_label(format!("Delete {}, {}", rule.name, rule.description()))
+                    .accessibility_label(format!("Delete {}, {description}", rule.name))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.confirm(Change::DeleteRule(remove.to_owned()), window, cx)
                     })),

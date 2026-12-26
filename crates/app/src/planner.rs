@@ -1,17 +1,20 @@
 use std::{sync::Arc, time::Duration};
 
 use crate::{
+    amounts::Amounts,
     connections::Connections,
     design::{ChooseDesign, Design},
     editor::{Edit, Editor, EditorEvent},
     forecast::Forecast,
     model::{Account, Plan},
-    store::Store,
+    store::{Settings, Store},
 };
 use gpui_kit::{
     Context, Entity, FocusHandle, ScrollHandle, Subscription, Task, Window, prelude::*,
 };
 use retirement_core::date::CalendarDate;
+
+gpui_kit::actions!(planner, [OpenSettings]);
 
 pub fn today() -> CalendarDate {
     let date = jiff::ZonedDateTime::now().date().to_string();
@@ -21,6 +24,7 @@ pub fn today() -> CalendarDate {
 pub enum Overlay {
     Editor(Entity<Editor>, Subscription),
     Confirm(Change, FocusHandle),
+    Settings(FocusHandle),
 }
 
 #[derive(Clone)]
@@ -73,6 +77,7 @@ pub struct Planner {
     pub overlay: Option<Overlay>,
     restore_focus: Option<Subscription>,
     pub error: Option<String>,
+    pub settings_error: Option<String>,
     pub connections: Connections,
     pub show_connections: bool,
     pub scroll: ScrollHandle,
@@ -94,6 +99,7 @@ impl Planner {
         let mut this = Self::new(date, window, cx);
         match stored {
             Ok((store, plan)) => {
+                this.restore_settings(&store, cx);
                 this.store = Some(Arc::new(store));
                 this.plan = plan;
                 this.reload(cx);
@@ -114,10 +120,33 @@ impl Planner {
         this
     }
 
+    fn restore_settings(&mut self, store: &Store, cx: &mut Context<Self>) {
+        match store.settings() {
+            Ok(Some(settings)) => cx.set_global(settings.amounts),
+            Ok(None) => {}
+            Err(message) => {
+                cx.set_global(Amounts::Hidden);
+                self.settings_error = Some(format!(
+                    "Amounts are hidden because your settings couldn’t be opened. {message}"
+                ));
+            }
+        }
+    }
+
     pub fn new(date: CalendarDate, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let planner = cx.weak_entity();
         gpui_kit::App::on_action(cx, move |choice: &ChooseDesign, cx| {
             let _ = planner.update(cx, |planner, cx| planner.choose_design(choice.0, cx));
+        });
+        let planner = cx.weak_entity();
+        let handle = window.window_handle();
+        gpui_kit::App::on_action(cx, move |_: &OpenSettings, cx| {
+            let planner = planner.clone();
+            cx.defer(move |cx| {
+                let _ = handle.update(cx, |_, window, cx| {
+                    planner.update(cx, |planner, cx| planner.open_settings(window, cx))
+                });
+            });
         });
         Self {
             design: Design::Index,
@@ -128,6 +157,7 @@ impl Planner {
             overlay: None,
             restore_focus: None,
             error: None,
+            settings_error: None,
             connections: Connections::new(window, cx),
             show_connections: false,
             scroll: ScrollHandle::new(),
@@ -270,10 +300,8 @@ impl Planner {
             }
             match event {
                 EditorEvent::Cancel => {
-                    this.overlay = None;
                     this.error = None;
-                    this.apply_pending(cx);
-                    cx.notify();
+                    this.dismiss(cx);
                 }
                 EditorEvent::Save(plan) => {
                     let mut next = plan.as_ref().clone();
@@ -301,6 +329,34 @@ impl Planner {
         let focus = cx.focus_handle();
         focus.focus(window, cx);
         self.overlay = Some(Overlay::Confirm(change, focus));
+        cx.notify();
+    }
+
+    pub fn dismiss(&mut self, cx: &mut Context<Self>) {
+        self.overlay = None;
+        self.apply_pending(cx);
+        cx.notify();
+    }
+
+    pub fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.overlay.is_some() || self.saving.is_some() || self.fatal.is_some() {
+            return;
+        }
+        self.remember_focus(window, cx);
+        let focus = cx.focus_handle();
+        focus.focus(window, cx);
+        self.overlay = Some(Overlay::Settings(focus));
+        cx.notify();
+    }
+
+    pub fn set_amounts(&mut self, amounts: Amounts, cx: &mut Context<Self>) {
+        cx.set_global(amounts);
+        cx.refresh_windows();
+        self.settings_error = self
+            .store
+            .as_ref()
+            .and_then(|store| store.save_settings(&Settings { amounts }).err())
+            .map(|e| format!("This choice couldn’t be saved and ends when you quit. {e}"));
         cx.notify();
     }
 
@@ -513,6 +569,41 @@ mod tests {
             assert!(app.plan.accounts.is_empty());
             assert!(app.error.as_ref().unwrap().contains("retry"));
             assert!(app.can_quit(cx));
+        });
+    }
+
+    #[gpui_kit::test]
+    fn obfuscate_mode_survives_reopening_and_unreadable_settings_hide_amounts(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(crate::design::init);
+        let folder = env::temp_dir().join(crate::model::new_id());
+        let store = Arc::new(Store::at(folder.clone()).unwrap());
+        let (planner, cx) = cx.add_window_view(|w, cx| Planner::new(today(), w, cx));
+        planner.update(cx, |app, cx| {
+            app.restore_settings(&store, cx);
+            assert_eq!(Amounts::of(cx), Amounts::Shown);
+            app.store = Some(Arc::clone(&store));
+            for (chosen, other) in [
+                (Amounts::Hidden, Amounts::Shown),
+                (Amounts::Shown, Amounts::Hidden),
+            ] {
+                app.set_amounts(chosen, cx);
+                cx.set_global(other);
+                app.restore_settings(&store, cx);
+                assert_eq!(Amounts::of(cx), chosen);
+                assert!(app.settings_error.is_none());
+            }
+            fs::write(folder.join("settings.json"), b"broken").unwrap();
+            app.restore_settings(&store, cx);
+            assert_eq!(Amounts::of(cx), Amounts::Hidden);
+            assert!(app.settings_error.is_some());
+            app.set_amounts(Amounts::Shown, cx);
+            assert!(app.settings_error.is_none());
+            fs::remove_dir_all(&folder).unwrap();
+            app.set_amounts(Amounts::Hidden, cx);
+            assert_eq!(Amounts::of(cx), Amounts::Hidden);
+            assert!(app.settings_error.is_some());
         });
     }
 }

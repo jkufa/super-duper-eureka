@@ -85,9 +85,11 @@ pub fn compact(window: &gpui_kit::Window) -> bool {
 
 pub fn init(cx: &mut App) {
     gpui_kit::init(cx);
+    cx.set_global(crate::amounts::Amounts::Shown);
     cx.bind_keys(
         Design::ALL.map(|design| KeyBinding::new(design.shortcut(), ChooseDesign(design), None)),
     );
+    cx.bind_keys([KeyBinding::new("cmd-,", crate::planner::OpenSettings, None)]);
     Theme::change(ThemeMode::Light, None, cx);
     Theme::update(cx, |theme| {
         theme.radius = px(0.);

@@ -1,3 +1,4 @@
+use crate::amounts::Amounts;
 use crate::planner::Planner;
 use gpui_kit::{AppContext, TestAppContext, base::Root, px, size, test::TestWindowExt};
 use retirement_core::date::CalendarDate;
@@ -204,9 +205,15 @@ fn summary_names_the_pay_basis_for_recurring_salary_rules() {
     rule.contribution_type = ContributionType::SalaryPercent;
     rule.amount = 5.;
     rule.salary_basis = Some(SalaryBasis::Annual);
-    assert_eq!(rule.description(), "Monthly · 5% of annual salary");
+    assert_eq!(
+        rule.description(Amounts::Shown),
+        "Monthly · 5% of annual salary"
+    );
     rule.salary_basis = Some(SalaryBasis::Monthly);
-    assert_eq!(rule.description(), "Monthly · 5% of monthly pay");
+    assert_eq!(
+        rule.description(Amounts::Shown),
+        "Monthly · 5% of monthly pay"
+    );
 }
 
 #[gpui_kit::test]
@@ -634,5 +641,137 @@ fn only_index_and_mosaic_shortcuts_switch_the_active_plan(cx: &mut TestAppContex
         window.press("escape", cx);
         window.click("portfolio", cx);
         assert!(window.find("forecast-allocation").visible());
+    });
+}
+
+#[gpui_kit::test]
+fn obfuscate_mode_hides_every_amount_until_switched_off(cx: &mut TestAppContext) {
+    cx.update(crate::design::init);
+    let mut app = None;
+    let (_, cx) = cx.add_window_view(|window, cx| {
+        let planner = cx.new(|cx| Planner::new(date(), window, cx));
+        app = Some(planner.clone());
+        Root::new(planner, window, cx)
+    });
+    let app = app.unwrap();
+    cx.simulate_resize(size(px(1240.), px(2400.)));
+    cx.simulate_accessibility_activation();
+    let tree = |window: &mut gpui_kit::Window, cx: &mut gpui_kit::App| {
+        window.render_frame(cx);
+        window.debug_a11y_tree_json().unwrap()
+    };
+    let discloses = |tree: &str| {
+        ["84500", "22100"].iter().any(|raw| tree.contains(raw))
+            || tree
+                .split('$')
+                .skip(1)
+                .any(|rest| rest.starts_with(|ch: char| ch.is_ascii_digit()))
+    };
+    cx.update(|window, cx| {
+        app.update(cx, |app, cx| {
+            app.plan = crate::model::Plan::example(date());
+            app.received(snapshot(10_500.), cx);
+            app.select(None, cx);
+        });
+        assert!(discloses(&tree(window, cx)));
+        window.click("settings", cx);
+        window.render_frame(cx);
+        assert_eq!(window.find("obfuscate").checked(), Some(false));
+        window.click("obfuscate", cx);
+        window.render_frame(cx);
+        assert_eq!(window.find("obfuscate").checked(), Some(true));
+        window.click("settings-done", cx);
+
+        let portfolio = tree(window, cx);
+        assert!(portfolio.contains("Workplace 401(k), starting balance $••••••"));
+        assert!(!discloses(&portfolio));
+        for id in [
+            "chart-growth",
+            "chart-range",
+            "forecast-year-2027",
+            "forecast-month-2027-01",
+        ] {
+            window.click(id, cx);
+            assert!(!discloses(&tree(window, cx)), "{id}");
+        }
+    });
+    let first = cx.read(|cx| app.read(cx).plan.accounts[0].clone());
+    for id in [
+        "assumptions".to_owned(),
+        "edit-account".to_owned(),
+        format!("edit-{}", first.contributions[0].id),
+    ] {
+        cx.update(|window, cx| {
+            app.update(cx, |app, cx| app.select(Some(first.id.clone()), cx));
+            assert!(!discloses(&tree(window, cx)), "account");
+            window.click(gpui_kit::SharedString::from(id.clone()), cx);
+            assert!(!discloses(&tree(window, cx)), "{id}");
+            assert!(window.find("plan-editor").visible(), "{id}");
+            window.click("editor-cancel", cx);
+        });
+    }
+    cx.update(|window, cx| {
+        app.update(cx, Planner::browse);
+        assert!(!discloses(&tree(window, cx)), "fidelity");
+        window.click("map-retirement", cx);
+        assert!(!discloses(&tree(window, cx)), "link choices");
+        window.click(
+            gpui_kit::SharedString::from(format!("link-retirement-{}", first.id)),
+            cx,
+        );
+        let prompt = tree(window, cx);
+        assert!(prompt.contains("Replace Workplace 401(k) ($•••••• on"));
+        assert!(!discloses(&prompt));
+        window.click("cancel", cx);
+
+        window.render_frame(cx);
+        window.click("settings", cx);
+        window.render_frame(cx);
+        window.click("obfuscate", cx);
+        window.press("escape", cx);
+        assert!(discloses(&tree(window, cx)));
+        assert_eq!(app.read(cx).plan.accounts[0], first);
+    });
+}
+
+#[gpui_kit::test]
+fn settings_shortcut_waits_for_an_open_editor_and_restores_focus(cx: &mut TestAppContext) {
+    cx.update(crate::design::init);
+    let (_, cx) = cx.add_window_view(|window, cx| {
+        let planner = cx.new(|cx| Planner::new(date(), window, cx));
+        Root::new(planner, window, cx)
+    });
+    cx.simulate_resize(size(px(1000.), px(650.)));
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        for _ in 0..7 {
+            window.press("tab", cx);
+            if window.find("welcome-manual").focused() == Some(true) {
+                break;
+            }
+        }
+        window.press("enter", cx);
+        assert!(window.find("plan-editor").visible());
+    });
+    cx.simulate_keystrokes("cmd-,");
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("settings-panel").is_none());
+        window.press("escape", cx);
+    });
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("welcome-manual").focused(), Some(true));
+    });
+    cx.simulate_keystrokes("cmd-,");
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(window.find("settings-panel").visible());
+        window.press("escape", cx);
+    });
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("settings-panel").is_none());
+        assert_eq!(window.find("welcome-manual").focused(), Some(true));
     });
 }

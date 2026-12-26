@@ -1,5 +1,6 @@
 extern crate gpui_kit as gpui;
 
+mod amounts;
 mod connections;
 mod design;
 mod editor;
@@ -19,7 +20,7 @@ use gpui_kit::{
 };
 
 use design::{ChooseDesign, Design};
-use planner::Planner;
+use planner::{OpenSettings, Planner};
 
 gpui_kit::actions!(planner, [Quit]);
 
@@ -40,8 +41,11 @@ fn main() -> gpui_kit::Result<()> {
                 KeyBinding::new("cmd-w", Quit, None),
             ]);
             cx.set_menus([
-                Menu::new("Retirement Planner")
-                    .items([MenuItem::action("Quit Retirement Planner", Quit)]),
+                Menu::new("Retirement Planner").items([
+                    MenuItem::action("Settings…", OpenSettings),
+                    MenuItem::separator(),
+                    MenuItem::action("Quit Retirement Planner", Quit),
+                ]),
                 Menu::new("Design").items(
                     Design::ALL.map(|design| MenuItem::action(design.name(), ChooseDesign(design))),
                 ),

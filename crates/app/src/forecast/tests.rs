@@ -11,7 +11,6 @@ use serde_json::{Value, json};
 use super::{
     Design, Forecast,
     data::{Period, Projection},
-    grouped, money,
 };
 
 pub(super) fn file() -> Value {
@@ -42,16 +41,6 @@ pub(super) fn scenario(file: Value) -> Rc<Scenario> {
         )
         .unwrap(),
     )
-}
-
-#[test]
-fn whole_dollars_and_trace_cents_group_after_rounding() {
-    assert_eq!(money(999.99), "$1,000");
-    assert_eq!(money(-0.01), "$0");
-    assert_eq!(money(-1234567.8), "-$1,234,568");
-    assert_eq!(money(1e20), "$100,000,000,000,000,000,000");
-    assert_eq!(grouped(-0.03, 2), "-$0.03");
-    assert_eq!(grouped(999.999, 2), "$1,000.00");
 }
 
 #[test]
@@ -174,7 +163,7 @@ fn chart_modes_hover_and_layout_at_minimum_width(cx: &mut TestAppContext) {
         window.hover("forecast-plot", cx);
         let tooltip = window.find("forecast-tooltip");
         assert!(tooltip.visible());
-        assert_eq!(tooltip.label(), Some("Jan 1, 2027"));
+        assert_eq!(tooltip.label(), Some("Jan 1, 2027, $37,241"));
         window.click("chart-growth", cx);
         assert_eq!(window.find("chart-growth").selected(), Some(true));
         window.click("chart-range", cx);
@@ -246,4 +235,32 @@ fn long_forecasts_page_by_year_and_keep_the_partial_final_month(cx: &mut TestApp
         window.click("previous-years", cx);
         assert!(window.find("forecast-year-2026").visible());
     });
+}
+
+#[gpui_kit::test]
+fn hovering_a_hidden_chart_masks_the_balance_in_both_designs(cx: &mut TestAppContext) {
+    cx.update(crate::design::init);
+    cx.update(|cx| {
+        cx.set_reduce_motion(true);
+        cx.set_global(crate::amounts::Amounts::Hidden);
+    });
+    let mut forecast = None;
+    let (_, cx) = cx.add_window_view(|window, cx| {
+        let view = Forecast::build(scenario(file()), None, Design::Index, cx).unwrap();
+        forecast = Some(view.clone());
+        Root::new(view, window, cx)
+    });
+    let forecast = forecast.unwrap();
+    cx.simulate_resize(size(px(700.), px(1050.)));
+    for design in Design::ALL {
+        cx.update(|window, cx| {
+            forecast.update(cx, |view, cx| view.choose_design(design, cx));
+            window.render_frame(cx);
+            window.hover("forecast-plot", cx);
+            assert_eq!(
+                window.find("forecast-tooltip").label(),
+                Some("Jan 1, 2027, $••••••")
+            );
+        });
+    }
 }

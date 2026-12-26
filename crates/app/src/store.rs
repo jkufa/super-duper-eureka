@@ -5,8 +5,19 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 
 use retirement_core::date::CalendarDate;
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
+use crate::amounts::Amounts;
 use crate::model::{Plan, new_id};
+
+const PLAN: &str = "plan.json";
+const SETTINGS: &str = "settings.json";
+
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Settings {
+    pub amounts: Amounts,
+}
 
 pub struct Store {
     directory: PathBuf,
@@ -61,25 +72,43 @@ impl Store {
     }
 
     pub fn read(&self, today: CalendarDate) -> Result<Plan, String> {
-        let path = self.directory.join("plan.json");
+        Ok(self.load(PLAN)?.unwrap_or_else(|| Plan::empty(today)))
+    }
+
+    pub fn settings(&self) -> Result<Option<Settings>, String> {
+        self.load(SETTINGS)
+    }
+
+    fn load<T: DeserializeOwned>(&self, name: &str) -> Result<Option<T>, String> {
+        let path = self.directory.join(name);
         match fs::read(&path) {
-            Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| {
+            Ok(bytes) => serde_json::from_slice(&bytes).map(Some).map_err(|e| {
                 format!(
-                    "Cannot read {}. Your file is unchanged. {e}",
-                    path.display()
+                    "Cannot read {}. Your file is unchanged. Check line {}, column {}.",
+                    path.display(),
+                    e.line(),
+                    e.column()
                 )
             }),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Plan::empty(today)),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
             Err(e) => Err(format!("Cannot open {}. {e}", path.display())),
         }
     }
 
     pub fn save(&self, plan: &Plan) -> io::Result<()> {
-        let path = self.directory.join("plan.json");
+        self.replace(PLAN, plan)
+    }
+
+    pub fn save_settings(&self, settings: &Settings) -> io::Result<()> {
+        self.replace(SETTINGS, settings)
+    }
+
+    fn replace(&self, name: &str, value: &impl Serialize) -> io::Result<()> {
+        let path = self.directory.join(name);
         let temp = self.directory.join(format!(".{}.tmp", new_id()));
         let mut file = private_file().create_new(true).open(&temp)?;
         let publish = || -> io::Result<()> {
-            serde_json::to_writer_pretty(&mut file, plan)?;
+            serde_json::to_writer_pretty(&mut file, value)?;
             file.write_all(b"\n")?;
             file.sync_all()?;
             drop(file);
@@ -139,6 +168,25 @@ mod tests {
         fs::write(&path, b"broken").unwrap();
         assert!(store.read(today).is_err());
         assert_eq!(fs::read(&path).unwrap(), b"broken");
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn unreadable_files_report_a_position_without_quoting_their_contents() {
+        let folder = std::env::temp_dir().join(new_id());
+        let store = Store::at(folder.clone()).unwrap();
+        let today = CalendarDate::new(2026, 12, 13).unwrap();
+        let mut plan = serde_json::to_value(Plan::example(today)).unwrap();
+        plan["accounts"][0]["balance"] = "84500.25".into();
+        fs::write(folder.join(PLAN), plan.to_string()).unwrap();
+        fs::write(folder.join(SETTINGS), r#"{"amounts":"84500.25"}"#).unwrap();
+        for error in [
+            store.read(today).unwrap_err(),
+            store.settings().unwrap_err(),
+        ] {
+            assert!(error.contains("line 1, column"));
+            assert!(!error.contains("84500"));
+        }
         fs::remove_dir_all(folder).unwrap();
     }
 }

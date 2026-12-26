@@ -15,10 +15,10 @@ use retirement_core::{
 };
 
 use super::{
-    ACCENT, Design, Forecast, INK, LINE, LOSS, MONTHS, MUTED, PALE, amount_text, button, choice,
+    ACCENT, Amounts, Design, Forecast, INK, LINE, LOSS, MONTHS, MUTED, PALE, button, choice,
     column,
     data::{Holding, Period, Projection, Year},
-    date_text, grouped, label, percent, row, switch, title,
+    date_text, label, percent, row, switch, title,
 };
 
 const PAGE: usize = 40;
@@ -184,6 +184,7 @@ impl Results {
     }
 
     fn year(&self, data: &Projection, year: &Year, design: Design, cx: &Context<Forecast>) -> Div {
+        let amounts = Amounts::of(cx);
         let number = year.year;
         let open = self.expanded.contains(&number);
         let period = data.timeline(self.band).period(year.months.clone());
@@ -193,7 +194,7 @@ impl Results {
                     .test_support()
                     .aria_label(format!(
                         "{number} monthly results, {}",
-                        period_label(&period)
+                        period_label(&period, amounts)
                     ))
                     .aria_expanded(open)
                     .border_t_1()
@@ -209,7 +210,7 @@ impl Results {
                         cx.notify();
                     }))
                     .child(disclosure(open).child(number.to_string()))
-                    .children(figures(&period, false)),
+                    .children(figures(&period, amounts, Amounts::projected)),
             )
             .when(open, |table| {
                 table.children(
@@ -227,6 +228,7 @@ impl Results {
         design: Design,
         cx: &Context<Forecast>,
     ) -> Div {
+        let amounts = Amounts::of(cx);
         let timeline = data.timeline(self.band);
         let current = timeline.months[index];
         let name = MONTHS[current.month() as usize - 1];
@@ -244,7 +246,7 @@ impl Results {
                 .aria_label(format!(
                     "{name} {} calculation, {}",
                     current.year(),
-                    period_label(&period)
+                    period_label(&period, amounts)
                 ))
                 .aria_expanded(open)
                 .text_size(px(12.))
@@ -257,11 +259,11 @@ impl Results {
                     cx.notify();
                 }))
                 .child(disclosure(open).pl(px(17.)).child(name))
-                .children(figures(&period, false)),
+                .children(figures(&period, amounts, Amounts::projected)),
             )
             .when_some(
                 self.detail.as_ref().filter(|detail| detail.month == index),
-                |table, detail| table.child(detail.render(design)),
+                |table, detail| table.child(detail.render(design, amounts)),
             )
     }
 }
@@ -286,39 +288,34 @@ fn cell() -> Div {
     div().flex_1().min_w_0().text_right().truncate()
 }
 
-fn period_label(period: &Period) -> String {
+fn period_label(period: &Period, amounts: Amounts) -> String {
     format!(
         "opening {}, contributions {}, interest {}, closing {}",
-        amount_text(period.opening),
-        amount_text(period.deposits),
-        amount_text(period.interest),
-        amount_text(period.closing)
+        amounts.projected(period.opening),
+        amounts.projected(period.deposits),
+        amounts.projected(period.interest),
+        amounts.projected(period.closing)
     )
 }
 
-fn figures(amounts: &Period, cents: bool) -> [Div; 4] {
-    let format = |amount| {
-        if cents {
-            grouped(amount, 2)
-        } else {
-            amount_text(amount)
-        }
-    };
+fn figures(period: &Period, amounts: Amounts, format: fn(Amounts, f64) -> String) -> [Div; 4] {
     [
-        cell().child(format(amounts.opening)),
-        cell().child(format(amounts.deposits)),
+        cell().child(format(amounts, period.opening)),
+        cell().child(format(amounts, period.deposits)),
         cell()
-            .when(amounts.interest < 0., |item| item.text_color(rgb(LOSS)))
-            .child(format(amounts.interest)),
+            .when(amounts.shows_loss(period.interest), |item| {
+                item.text_color(rgb(LOSS))
+            })
+            .child(format(amounts, period.interest)),
         cell()
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(rgb(INK))
-            .child(format(amounts.closing)),
+            .child(format(amounts, period.closing)),
     ]
 }
 
 impl Detail {
-    fn render(&self, design: Design) -> impl IntoElement + use<> {
+    fn render(&self, design: Design, amounts: Amounts) -> impl IntoElement + use<> {
         let view = column()
             .id("forecast-calculation")
             .test_support()
@@ -328,7 +325,7 @@ impl Detail {
             .text_size(px(12.))
             .bg(rgb(crate::design::SELECTED));
         match &self.steps {
-            Ok(steps) => view.children(steps.iter().map(|step| step.render(design))),
+            Ok(steps) => view.children(steps.iter().map(|step| step.render(design, amounts))),
             Err(message) => view
                 .role(Role::Alert)
                 .aria_label(message.to_owned())
@@ -401,21 +398,21 @@ impl Step {
         })
     }
 
-    fn render(&self, design: Design) -> impl IntoElement + use<> {
+    fn render(&self, design: Design, amounts: Amounts) -> impl IntoElement + use<> {
         let deposits = self
             .deposits
             .iter()
-            .map(|(name, date, amount)| format!("{name}, {}, {date}", grouped(*amount, 2)))
+            .map(|(name, date, amount)| format!("{name}, {}, {date}", amounts.cents(*amount)))
             .collect::<Vec<_>>()
             .join(". ");
         let summary = format!(
             "{}, {}. Opening {}, contributions {}, interest {}, closing {}. {deposits}",
             self.name,
             self.calculation,
-            grouped(self.amounts.opening, 2),
-            grouped(self.amounts.deposits, 2),
-            grouped(self.amounts.interest, 2),
-            grouped(self.amounts.closing, 2)
+            amounts.cents(self.amounts.opening),
+            amounts.cents(self.amounts.deposits),
+            amounts.cents(self.amounts.interest),
+            amounts.cents(self.amounts.closing)
         );
         column()
             .id(format!("step-{}", self.account_id))
@@ -437,7 +434,7 @@ impl Step {
             .child(
                 row()
                     .child(label().w(px(100.)).child("Calculation"))
-                    .children(figures(&self.amounts, true)),
+                    .children(figures(&self.amounts, amounts, Amounts::cents)),
             )
             .children(self.deposits.iter().map(|(name, date, amount)| {
                 row()
@@ -450,7 +447,7 @@ impl Step {
                             .w(px(128.))
                             .text_right()
                             .truncate()
-                            .child(grouped(*amount, 2)),
+                            .child(amounts.cents(*amount)),
                     )
             }))
     }
