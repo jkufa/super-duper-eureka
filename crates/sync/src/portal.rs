@@ -48,10 +48,11 @@ pub(super) fn url(
     client: &mut Client<'_>,
     repair: Option<&crate::Repair>,
 ) -> Result<String, Error> {
-    let mut content = BTreeMap::from([("broker", "FIDELITY"), ("connectionType", "read")]);
-    if let Some(link) = repair {
-        content.insert("reconnect", link.id());
-    }
+    let reconnect = repair.map(|link| link.id().to_string());
+    let content = [("broker", "FIDELITY"), ("connectionType", "read")]
+        .into_iter()
+        .chain(reconnect.as_deref().map(|id| ("reconnect", id)))
+        .collect::<BTreeMap<_, _>>();
     client.login(&content)?.validated()
 }
 

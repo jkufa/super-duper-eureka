@@ -179,6 +179,15 @@ impl Plan {
 }
 
 impl Plan {
+    /// Whether the plan would be valid with a later end date.
+    pub fn only_ended(&self, today: CalendarDate) -> bool {
+        let extended = Self {
+            end_date: Self::empty(today).end_date,
+            ..self.clone()
+        };
+        self.scenario(today).is_err() && extended.scenario(today).is_ok()
+    }
+
     pub fn example(today: CalendarDate) -> Self {
         let mut plan = Self::empty(today);
         plan.salary.annual_base = 110_000.;
@@ -518,6 +527,7 @@ impl Rule {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tests::connection;
     use retirement_core::project::project_scenario;
 
     fn available(remote: &RemoteAccount) -> AccountReport {
@@ -532,13 +542,30 @@ mod tests {
             raw_type: None,
             fingerprint: Some("stable".into()),
             id: "first".into(),
-            connection: "login".into(),
+            connection: connection(1),
             name: "Fidelity".into(),
             institution: "Fidelity".into(),
             balance: 10_000.,
             as_of: as_of.into(),
             received_at: received_at.into(),
         }
+    }
+
+    #[test]
+    fn an_end_date_is_the_only_fault_a_refresh_may_keep() {
+        let today = CalendarDate::new(2026, 12, 14).unwrap();
+        let mut plan = Plan::example(today);
+        for (end, ended) in [
+            ("2026-12-13", true),
+            ("2026-12-14", true),
+            ("2026-12-15", false),
+        ] {
+            plan.end_date = end.into();
+            assert_eq!(plan.only_ended(today), ended, "{end}");
+        }
+        plan.end_date = today.to_string();
+        plan.version = 2;
+        assert!(!plan.only_ended(today));
     }
 
     fn opening(plan: &Plan, today: CalendarDate) -> f64 {
@@ -700,7 +727,7 @@ mod tests {
             raw_type: None,
             fingerprint: Some("stable".into()),
             id: "remote".into(),
-            connection: "login".into(),
+            connection: connection(1),
             name: "Fidelity".into(),
             institution: "Fidelity".into(),
             balance: 123.,

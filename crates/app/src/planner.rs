@@ -211,11 +211,27 @@ impl Planner {
     }
 
     /// macOS can end the app without asking `can_quit`, so a pending plan is written here first.
+    /// A refresh still waiting for an editor to close goes on top of it.
     fn finish_saving(&self) {
-        if let Some(saving) = &self.saving
-            && saving.write.finish().is_err()
-        {
-            tracing::error!("Plan could not be saved before quitting");
+        let written = self
+            .saving
+            .as_ref()
+            .and_then(|saving| match saving.write.finish() {
+                Ok(()) => Some(&saving.write.plan),
+                Err(_) => {
+                    tracing::error!("Plan could not be saved before quitting");
+                    None
+                }
+            });
+        let Some(store) = self.store.as_ref().filter(|_| self.connections.pending()) else {
+            return;
+        };
+        let plan = written.or(self.original.as_ref()).unwrap_or(&self.plan);
+        let (mut next, _) = self.connections.refreshed(plan);
+        localize(&mut next, self.date);
+        let valid = next.scenario(self.date).is_ok() || next.only_ended(self.date);
+        if valid && store.save(&next).is_err() {
+            tracing::error!("Refreshed balances could not be saved before quitting");
         }
     }
 
@@ -484,7 +500,7 @@ impl Planner {
         });
         let forecast = self.project(&next, selected.as_deref(), cx);
         if let Err(e) = &forecast
-            && (origin == Origin::Edit || self.plan.scenario(self.date).is_ok())
+            && (origin == Origin::Edit || !next.only_ended(self.date))
         {
             self.error = Some(e.to_owned());
             cx.notify();
@@ -552,6 +568,7 @@ impl Planner {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tests::connection;
     use gpui_kit::TestAppContext;
     use retirement_sync::{AccountReport, RemoteAccount};
     use std::{env, fs};
@@ -595,7 +612,7 @@ mod tests {
             let mut account = RemoteAccount {
                 raw_type: None,
                 id: "work".into(),
-                connection: "login".into(),
+                connection: connection(1),
                 name: "Work".into(),
                 institution: "Fidelity".into(),
                 as_of: earlier().to_string(),
@@ -632,7 +649,7 @@ mod tests {
         let mut account = RemoteAccount {
             raw_type: None,
             id: "work".into(),
-            connection: "login".into(),
+            connection: connection(1),
             name: "Work".into(),
             institution: "Fidelity".into(),
             as_of: earlier().to_string(),
@@ -711,6 +728,50 @@ mod tests {
         assert_ne!(store.read(today()).unwrap(), plan);
         TestAppContext::update(cx, gpui_kit::App::shutdown);
         assert_eq!(store.read(today()).unwrap(), plan);
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn ending_the_app_saves_a_refresh_that_was_waiting_for_an_editor(cx: &mut TestAppContext) {
+        cx.update(crate::design::init);
+        let folder = env::temp_dir().join(crate::model::new_id());
+        let store = Arc::new(Store::at(folder.clone()).unwrap());
+        let (planner, cx) = cx.add_window_view(|w, cx| Planner::new(today(), w, cx));
+        let mut account = RemoteAccount {
+            raw_type: None,
+            id: "work".into(),
+            connection: connection(1),
+            name: "Work".into(),
+            institution: "Fidelity".into(),
+            as_of: earlier().to_string(),
+            received_at: format!("{}T12:00:00Z", earlier()),
+            balance: 500.,
+            fingerprint: None,
+        };
+        let mut plan = Plan::empty(today());
+        plan.attach(&account, None).unwrap();
+        cx.update(|window, cx| {
+            planner.update(cx, |app, cx| {
+                app.store = Some(Arc::clone(&store));
+                app.plan = plan;
+                app.edit(Edit::Assumptions, window, cx);
+                account.balance = 725.;
+                account.fingerprint = Some("stable".into());
+                app.received(
+                    AccountReport {
+                        available: vec![account],
+                        ..Default::default()
+                    },
+                    cx,
+                );
+                assert_eq!(app.plan.accounts[0].balance, 500.);
+            });
+        });
+        TestAppContext::update(cx, gpui_kit::App::shutdown);
+        let persisted = store.read(today()).unwrap();
+        assert_eq!(persisted.accounts[0].balance, 725.);
+        let link = persisted.accounts[0].link.as_ref().unwrap();
+        assert_eq!(link.fingerprint.as_deref(), Some("stable"));
         fs::remove_dir_all(folder).unwrap();
     }
 

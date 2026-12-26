@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use jiff::{Timestamp, tz::TimeZone};
@@ -18,7 +19,7 @@ pub struct RemoteAccount {
     pub fingerprint: Option<String>,
     pub id: String,
     /// One of [`AccountReport::logins`].
-    pub connection: String,
+    pub connection: ConnectionId,
     pub name: String,
     pub raw_type: Option<String>,
     pub institution: String,
@@ -44,7 +45,7 @@ pub struct UnavailableAccount {
     pub fingerprint: Option<String>,
     pub id: String,
     /// One of [`AccountReport::logins`]. Matches [`Repair::id`] when it needs reconnecting.
-    pub connection: String,
+    pub connection: ConnectionId,
     pub name: String,
     pub institution: String,
     pub reason: Error,
@@ -52,8 +53,8 @@ pub struct UnavailableAccount {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct AccountReport {
-    /// Connection IDs of every Fidelity login, including those in `repairs`.
-    pub logins: BTreeSet<String>,
+    /// Every Fidelity login, including those in `repairs`.
+    pub logins: BTreeSet<ConnectionId>,
     pub repairs: Vec<Repair>,
     pub available: Vec<RemoteAccount>,
     pub unavailable: Vec<UnavailableAccount>,
@@ -62,12 +63,12 @@ pub struct AccountReport {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Repair {
     pub name: String,
-    pub(super) id: String,
+    pub(super) id: ConnectionId,
 }
 
 impl Repair {
-    pub fn id(&self) -> &str {
-        &self.id
+    pub fn id(&self) -> ConnectionId {
+        self.id
     }
 }
 
@@ -107,8 +108,15 @@ crate::object::objects!(
     Money
 );
 
-#[derive(Clone, Copy, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
-struct ConnectionId(NonNilUuid);
+/// Identifies one brokerage login. Unlike an account's fingerprint, a new login gets a new ID.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ConnectionId(NonNilUuid);
+
+impl fmt::Display for ConnectionId {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(formatter)
+    }
+}
 
 #[derive(Clone, Copy, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
 struct AccountId(NonNilUuid);
@@ -413,8 +421,7 @@ impl Client<'_> {
             .values()
             .filter(|c| c.brokerage.slug == Broker::Fidelity)
         {
-            let id = connection.id.0.to_string();
-            report.logins.insert(id.clone());
+            report.logins.insert(connection.id);
             if connection.needs_reconnect() {
                 let name = connection
                     .name
@@ -422,8 +429,8 @@ impl Client<'_> {
                     .filter(|s| !s.trim().is_empty())
                     .unwrap_or("Fidelity");
                 report.repairs.push(Repair {
-                    name: format!("{name} · {}", &id[..6]),
-                    id,
+                    name: format!("{name} · {:.6}", connection.id.to_string()),
+                    id: connection.id,
                 });
             }
         }
@@ -434,7 +441,6 @@ impl Client<'_> {
                 None => self.balance(account.id),
             };
             let id = account.id.0.to_string();
-            let connection = account.connection.0.to_string();
             let name = account.name;
             let institution = "Fidelity".to_owned();
             match result {
@@ -442,7 +448,7 @@ impl Client<'_> {
                     fingerprint: account.fingerprint,
                     raw_type: account.raw_type,
                     id,
-                    connection,
+                    connection: account.connection,
                     name,
                     institution,
                     balance: balance.value,
@@ -455,7 +461,7 @@ impl Client<'_> {
                     }
                     report.unavailable.push(UnavailableAccount {
                         fingerprint: account.fingerprint,
-                        connection,
+                        connection: account.connection,
                         id,
                         name,
                         institution,

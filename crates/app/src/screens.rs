@@ -8,12 +8,14 @@ fn date() -> CalendarDate {
 }
 
 fn snapshot(balance: f64) -> AccountReport {
+    let login = serde_json::from_value("00000000-0000-4000-8000-000000000001".into())
+        .unwrap_or_else(|_| unreachable!("Example login ID isn't a UUID"));
     AccountReport {
         available: vec![RemoteAccount {
             raw_type: Some("401(k)".into()),
             fingerprint: Some("demo".into()),
             id: "retirement".into(),
-            connection: "login".into(),
+            connection: login,
             name: "Workplace plan".into(),
             institution: "Fidelity".into(),
             balance,
@@ -21,7 +23,7 @@ fn snapshot(balance: f64) -> AccountReport {
             received_at: "2026-12-12T17:00:00Z".into(),
         }],
         unavailable: vec![],
-        logins: ["login".into()].into(),
+        logins: [login].into(),
         repairs: vec![],
     }
 }

@@ -2,10 +2,14 @@ use crate::amounts::Amounts;
 use crate::planner::Planner;
 use gpui_kit::{AppContext, TestAppContext, base::Root, px, size, test::TestWindowExt};
 use retirement_core::date::CalendarDate;
-use retirement_sync::{AccountReport, RemoteAccount, UnavailableAccount};
+use retirement_sync::{AccountReport, ConnectionId, RemoteAccount, UnavailableAccount};
 
 fn date() -> CalendarDate {
     CalendarDate::new(2026, 12, 13).unwrap()
+}
+
+pub fn connection(n: u8) -> ConnectionId {
+    serde_json::from_str(&format!("\"00000000-0000-4000-8000-{n:012}\"")).unwrap()
 }
 
 fn snapshot(balance: f64) -> AccountReport {
@@ -14,7 +18,7 @@ fn snapshot(balance: f64) -> AccountReport {
             raw_type: None,
             fingerprint: Some("demo".into()),
             id: "retirement".into(),
-            connection: "login".into(),
+            connection: connection(1),
             name: "Workplace plan".into(),
             institution: "Fidelity".into(),
             balance,
@@ -22,7 +26,7 @@ fn snapshot(balance: f64) -> AccountReport {
             received_at: "2026-12-12T17:00:00Z".into(),
         }],
         unavailable: vec![],
-        logins: ["login".into()].into(),
+        logins: [connection(1)].into(),
         repairs: vec![],
     }
 }
@@ -165,7 +169,7 @@ fn a_replacement_login_offers_relink_and_never_doubles_the_account(cx: &mut Test
         report.unavailable = vec![UnavailableAccount {
             fingerprint: Some("demo".into()),
             id: old.id.clone(),
-            connection: "old-login".into(),
+            connection: connection(1),
             name: old.name.clone(),
             institution: old.institution.clone(),
             reason: retirement_sync::Error::Disabled,
@@ -197,7 +201,7 @@ fn a_replacement_found_while_the_projection_is_expired_is_matched_once_extended(
     report.unavailable = vec![UnavailableAccount {
         fingerprint: Some("demo".into()),
         id: old.id.clone(),
-        connection: "old-login".into(),
+        connection: connection(1),
         name: old.name.clone(),
         institution: old.institution.clone(),
         reason: retirement_sync::Error::Disabled,
@@ -232,23 +236,30 @@ fn an_identity_seen_while_the_plan_could_not_change_survives_later_reports(
         unavailable: vec![UnavailableAccount {
             fingerprint: Some("demo".into()),
             id: old.id.clone(),
-            connection: "old-login".into(),
+            connection: connection(1),
             name: old.name.clone(),
             institution: old.institution.clone(),
             reason: retirement_sync::Error::Disabled,
         }],
         ..Default::default()
     };
+    let mut both = identified.clone();
+    both.available = replacement.available.clone();
+    let mut unidentified = replacement.clone();
+    unidentified.available[0].fingerprint = None;
     let (planner, cx) = cx.add_window_view(|window, cx| Planner::new(date(), window, cx));
     planner.update(cx, |app, cx| {
-        app.plan.attach(&old, None).unwrap();
-        app.demo(cx);
-        app.received(identified, cx);
-        app.received(replacement, cx);
-        app.demo(cx);
-        assert_eq!(app.suggestions().count(), 0);
-        app.attach("replacement", None, cx);
-        assert_eq!(app.plan.accounts.len(), 1);
+        for (first, second) in [(identified, replacement), (both, unidentified)] {
+            app.plan = crate::model::Plan::empty(date());
+            app.plan.attach(&old, None).unwrap();
+            app.demo(cx);
+            app.received(first, cx);
+            app.received(second, cx);
+            app.demo(cx);
+            assert_eq!(app.suggestions().count(), 0);
+            app.attach("replacement", None, cx);
+            assert_eq!(app.plan.accounts.len(), 1);
+        }
     });
 }
 
@@ -297,7 +308,7 @@ fn an_unavailable_row_never_replaces_a_known_identity() {
         unavailable: vec![UnavailableAccount {
             fingerprint: Some("other".into()),
             id: remote.id,
-            connection: "old-login".into(),
+            connection: connection(1),
             name: remote.name,
             institution: remote.institution,
             reason: retirement_sync::Error::Disabled,
@@ -757,7 +768,7 @@ fn batch_import_skips_linked_accounts_and_requires_resolving_duplicates(cx: &mut
             report.unavailable.push(UnavailableAccount {
                 fingerprint: None,
                 id: "unavailable".into(),
-                connection: "old-login".into(),
+                connection: connection(1),
                 name: "Old plan".into(),
                 institution: "Fidelity".into(),
                 reason: retirement_sync::Error::InvalidBalance,

@@ -13,6 +13,7 @@ use retirement_core::scenario::{
 use super::{Edit, Editor, EditorEvent};
 use crate::amounts::{Amounts, HIDDEN};
 use crate::model::{Growth, Link, Plan, Timing};
+use crate::tests::connection;
 
 fn today() -> CalendarDate {
     CalendarDate::new(2026, 12, 13).unwrap()
@@ -566,7 +567,7 @@ fn an_already_linked_import_cannot_be_submitted(cx: &mut TestAppContext) {
     let remote = retirement_sync::RemoteAccount {
         fingerprint: Some("existing".into()),
         id: "remote".into(),
-        connection: "login".into(),
+        connection: connection(1),
         name: "Work plan".into(),
         raw_type: None,
         institution: "Fidelity".into(),

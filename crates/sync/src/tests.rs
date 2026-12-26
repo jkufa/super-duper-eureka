@@ -10,7 +10,7 @@ use jiff::{
 };
 use serde_json::{Value, json};
 
-use super::{AccountReport, Client, Credentials, Error, RemoteAccount};
+use super::{AccountReport, Client, ConnectionId, Credentials, Error, RemoteAccount};
 
 const ID: &str = "917c8734-8470-4a3e-a18f-57c3f2ee6631";
 const SECOND: &str = "43294ea6-87d8-477b-9eec-d70a0b7364ec";
@@ -26,6 +26,10 @@ fn connection(id: &str, broker: &str, disabled: bool) -> Value {
         "id":id, "name":"Connection-1", "disabled":disabled, "type":"read",
         "brokerage":{"slug":broker, "display_name":"Brokerage"}
     })
+}
+
+fn login(id: &str) -> ConnectionId {
+    serde_json::from_value(json!(id)).unwrap()
 }
 
 fn active() -> Value {
@@ -189,7 +193,7 @@ fn signs_the_personal_requests_and_keeps_the_actual_local_fetch_date() {
             raw_type: Some("Retirement".into()),
             fingerprint: None,
             id: ID.to_owned(),
-            connection: CONNECTION.to_owned(),
+            connection: login(CONNECTION),
             name: "Roth IRA ••••8443".to_owned(),
             institution: "Fidelity".to_owned(),
             balance: 520692.19,
@@ -257,7 +261,11 @@ fn choose_a_disabled_connection_or_open_an_independent_one() {
         |client| {
             let report = client.report_in(&ZONE)?;
             assert_eq!(report.repairs.len(), 2);
-            let repair = report.repairs.iter().find(|r| r.id() == OTHER).unwrap();
+            let repair = report
+                .repairs
+                .iter()
+                .find(|r| r.id() == login(OTHER))
+                .unwrap();
             super::portal::url(client, Some(repair))?;
             super::portal::url(client, None)
         },
@@ -295,7 +303,7 @@ fn a_disabled_link_without_account_rows_can_still_be_repaired_after_key_setup() 
         |client| {
             let report = client.report_in(&ZONE)?;
             assert!(!report.connected());
-            assert_eq!(report.logins, BTreeSet::from([CONNECTION.to_owned()]));
+            assert_eq!(report.logins, BTreeSet::from([login(CONNECTION)]));
             super::portal::url(client, report.repairs.first())
         },
     );
@@ -328,7 +336,7 @@ fn skips_unrelated_brokers_paper_and_noninvestment_accounts() {
     assert_eq!(
         result,
         AccountReport {
-            logins: BTreeSet::from([CONNECTION.to_owned()]),
+            logins: BTreeSet::from([login(CONNECTION)]),
             ..Default::default()
         }
     );

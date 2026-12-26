@@ -7,7 +7,7 @@ mod http;
 mod object;
 mod portal;
 
-pub use account::{AccountReport, RemoteAccount, Repair, UnavailableAccount};
+pub use account::{AccountReport, ConnectionId, RemoteAccount, Repair, UnavailableAccount};
 pub use credentials::{Credentials, delete_credentials, load_credentials, save_credentials};
 
 use http::Client;
