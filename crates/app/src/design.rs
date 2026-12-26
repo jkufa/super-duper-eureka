@@ -1,8 +1,10 @@
 pub mod mosaic;
 
 use gpui_kit::{
-    App,
+    App, Div, KeyBinding,
     component::{Theme, ThemeMode},
+    div,
+    prelude::*,
     px, rgb,
 };
 
@@ -25,9 +27,57 @@ pub const WARNING_BG: u32 = 0xfff5e5;
 const COBALT: u32 = 0x2631ee;
 const VERMILION: u32 = 0xff4218;
 const GREEN: u32 = 0x00865c;
-pub const SERIES: [u32; 10] = [
+const MOSAIC: [u32; 10] = [
     COBALT, VERMILION, GREEN, 0xb23ad9, 0xffac00, 0x174664, 0xd40061, 0x0083ad, 0x795040, 0x696bc3,
 ];
+
+const INDEX: [u32; 10] = [
+    0x1861e6, 0x202c45, 0x84b4ff, 0x677897, 0x394ba4, 0x80c9e2, 0x444444, 0x446c98, 0xa2aaba,
+    0x224b75,
+];
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Design {
+    Index,
+    Mosaic,
+}
+
+#[derive(Clone, Debug, PartialEq, gpui_kit::Action)]
+#[action(namespace = planner, no_json)]
+pub struct ChooseDesign(pub Design);
+
+impl Design {
+    pub const ALL: [Self; 2] = [Self::Index, Self::Mosaic];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Index => "Index",
+            Self::Mosaic => "Mosaic",
+        }
+    }
+
+    fn shortcut(self) -> &'static str {
+        match self {
+            Self::Index => "cmd-0",
+            Self::Mosaic => "cmd-2",
+        }
+    }
+
+    pub fn color(self, index: usize) -> u32 {
+        let palette = match self {
+            Self::Index => &INDEX,
+            Self::Mosaic => &MOSAIC,
+        };
+        palette[index % palette.len()]
+    }
+
+    pub fn swatch(self, color: u32) -> Div {
+        match self {
+            Self::Index => div().flex_none().size(px(9.)).bg(rgb(color)),
+            Self::Mosaic => mosaic::swatch(color, 14.),
+        }
+    }
+}
 
 pub fn compact(window: &gpui_kit::Window) -> bool {
     window.viewport_size().width < px(1120.) || window.viewport_size().height < px(740.)
@@ -35,6 +85,9 @@ pub fn compact(window: &gpui_kit::Window) -> bool {
 
 pub fn init(cx: &mut App) {
     gpui_kit::init(cx);
+    cx.bind_keys(
+        Design::ALL.map(|design| KeyBinding::new(design.shortcut(), ChooseDesign(design), None)),
+    );
     Theme::change(ThemeMode::Light, None, cx);
     Theme::update(cx, |theme| {
         theme.radius = px(0.);

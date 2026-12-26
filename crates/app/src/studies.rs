@@ -67,6 +67,7 @@ fn study_date() -> CalendarDate {
 pub fn preview(window: &mut gpui_kit::Window, cx: &mut gpui_kit::Context<Planner>) -> Planner {
     let date = study_date();
     let mut planner = Planner::new(date, window, cx);
+    planner.design = crate::design::Design::Mosaic;
     planner.original = Some(std::mem::replace(&mut planner.plan, example(date)));
     planner.select(None, cx);
     planner
@@ -96,7 +97,11 @@ pub fn run() -> gpui_kit::Result<()> {
     let mut app = None;
     let handle = cx
         .open_window(size(px(width), px(height)), |window, cx| {
-            let planner = cx.new(|cx| Planner::new(date, window, cx));
+            let planner = cx.new(|cx| {
+                let mut planner = Planner::new(date, window, cx);
+                planner.design = crate::design::Design::Mosaic;
+                planner
+            });
             app = Some(planner.clone());
             cx.new(|cx| Root::new(planner, window, cx))
         })?

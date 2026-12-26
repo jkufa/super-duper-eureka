@@ -1,11 +1,11 @@
-use crate::design::{ACCENT, INK, LINE, MUTED, PAPER, SELECTED, WARN, mosaic};
+use crate::design::{ACCENT, Design, INK, LINE, MUTED, PAPER, SELECTED, WARN, mosaic};
 mod fidelity;
 mod portfolio;
 mod welcome;
 
 use crate::{
     editor::Edit,
-    forecast::{account_color, money},
+    forecast::money,
     planner::{Change, Overlay, Planner},
 };
 use gpui_kit::component::{
@@ -89,14 +89,19 @@ fn page_header() -> Div {
         .border_color(rgb(LINE))
 }
 
-fn brand() -> Div {
+fn brand(design: Design) -> Div {
     row()
         .h(px(HEADER_HEIGHT))
         .flex_none()
         .px(px(22.))
         .border_b_1()
         .border_color(rgb(LINE))
-        .child(mosaic::tile(INK, mosaic::Motif::Rotor).size(px(26.)))
+        .map(|row| match design {
+            Design::Index => row.child(            Icon::default()
+                .data(br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M0 22V14L6 10V22ZM9 22V10L15 6V22ZM18 22V6L24 2V22Z"/></svg>"#)
+.size(px(24.))),
+            Design::Mosaic => row.child(mosaic::tile(INK, mosaic::Motif::Rotor).size(px(26.))),
+        })
         .child(label().text_size(px(16.)).child("Retirement Planner"))
 }
 
@@ -127,7 +132,7 @@ impl Planner {
             .border_r_1()
             .border_color(rgb(LINE))
             .gap(px(0.))
-            .child(brand())
+            .child(brand(self.design))
             .child(
                 col().p(px(12.)).child(
                     navigation(
@@ -206,17 +211,21 @@ impl Planner {
                                     .w_full()
                                     .items_start()
                                     .gap(px(9.))
-                                    .child(
-                                        mosaic::swatch(
-                                            if a.included {
-                                                account_color(i)
-                                            } else {
-                                                0xb0b0b0
-                                            },
-                                            16.,
-                                        )
-                                        .mt(px(2.)),
-                                    )
+                                    .child({
+                                        let color = if a.included {
+                                            self.design.color(i)
+                                        } else {
+                                            0xb0b0b0
+                                        };
+                                        match self.design {
+                                            Design::Index => div()
+                                                .flex_none()
+                                                .mt(px(6.))
+                                                .size(px(8.))
+                                                .bg(rgb(color)),
+                                            Design::Mosaic => mosaic::swatch(color, 16.).mt(px(2.)),
+                                        }
+                                    })
                                     .child(
                                         col()
                                             .gap(px(1.))

@@ -2,6 +2,7 @@ use std::{sync::Arc, time::Duration};
 
 use crate::{
     connections::Connections,
+    design::{ChooseDesign, Design},
     editor::{Edit, Editor, EditorEvent},
     forecast::Forecast,
     model::{Account, Plan},
@@ -64,6 +65,7 @@ impl Change {
 }
 
 pub struct Planner {
+    pub design: Design,
     pub plan: Plan,
     pub date: CalendarDate,
     pub selected: Option<String>,
@@ -113,7 +115,12 @@ impl Planner {
     }
 
     pub fn new(date: CalendarDate, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let planner = cx.weak_entity();
+        gpui_kit::App::on_action(cx, move |choice: &ChooseDesign, cx| {
+            let _ = planner.update(cx, |planner, cx| planner.choose_design(choice.0, cx));
+        });
         Self {
+            design: Design::Index,
             plan: Plan::empty(date),
             date,
             selected: None,
@@ -184,6 +191,17 @@ impl Planner {
         self.plan.accounts.iter().find(|a| a.id == *id)
     }
 
+    pub fn choose_design(&mut self, design: Design, cx: &mut Context<Self>) {
+        if self.design == design || self.saving.is_some() || self.overlay.is_some() {
+            return;
+        }
+        self.design = design;
+        if let Some(forecast) = &self.forecast {
+            forecast.update(cx, |view, cx| view.choose_design(design, cx));
+        }
+        cx.notify();
+    }
+
     pub fn select(&mut self, id: Option<String>, cx: &mut Context<Self>) {
         self.show_connections = false;
         self.selected = id;
@@ -210,7 +228,7 @@ impl Planner {
         if plan.accounts.is_empty() {
             return Ok(None);
         }
-        Forecast::build(scenario.into(), selected, cx).map(Some)
+        Forecast::build(scenario.into(), selected, self.design, cx).map(Some)
     }
 
     fn reload(&mut self, cx: &mut Context<Self>) {

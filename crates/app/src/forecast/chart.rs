@@ -5,7 +5,7 @@ use gpui_kit::{
     base::TestSupportExt,
     component::chart::AreaChart,
     component::plot::{Plot, PlotElement, TooltipState},
-    div,
+    div, linear_color_stop, linear_gradient,
     prelude::*,
     px, rgb, rgba,
 };
@@ -13,8 +13,8 @@ use gpui_kit::{
 mod allocation;
 
 use super::{
-    ACCENT, INK, LINE, MONTHS, MUTED, account_color, amount_text, choice, column, data::Projection,
-    date_text, dot, label, percent, row, switch,
+    ACCENT, Design, INK, LINE, MONTHS, MUTED, amount_text, choice, column, data::Projection,
+    date_text, label, percent, row, switch,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -95,6 +95,7 @@ impl Layer {
 }
 
 pub(super) struct Chart {
+    pub(super) design: Design,
     data: Rc<Projection>,
     mode: Mode,
     modes: Vec<Mode>,
@@ -104,7 +105,7 @@ pub(super) struct Chart {
 }
 
 impl Chart {
-    pub fn new(data: Rc<Projection>) -> Self {
+    pub fn new(data: Rc<Projection>, design: Design) -> Self {
         let mut modes = Vec::new();
         let losses = data.baseline.months.iter().any(|row| row.interest() < 0.);
         if data.accounts.len() > 1 || losses {
@@ -118,8 +119,9 @@ impl Chart {
         }
         let mode = modes[0];
         let ticks = axis_dates(&data);
-        let layers = layers(&data, mode);
+        let layers = layers(&data, mode, design);
         Self {
+            design,
             data,
             mode,
             modes,
@@ -129,11 +131,17 @@ impl Chart {
         }
     }
 
+    pub(super) fn set_design(&mut self, design: Design) {
+        self.highlighted = None;
+        self.design = design;
+        self.layers = layers(&self.data, self.mode, design);
+    }
+
     fn select(&mut self, mode: Mode) {
         if self.mode != mode {
             self.highlighted = None;
             self.mode = mode;
-            self.layers = layers(&self.data, mode);
+            self.layers = layers(&self.data, mode, self.design);
         }
     }
 
@@ -146,7 +154,7 @@ impl Chart {
                 Mode::Range => ("chart-range", "Return range"),
             };
             choice(id, text, self.mode == mode)
-                .px(px(10.))
+                .when(self.design == Design::Mosaic, |button| button.px(px(10.)))
                 .test_support()
                 .on_click(cx.listener(move |chart, _, _, cx| {
                     chart.select(mode);
@@ -167,6 +175,7 @@ impl Chart {
         let data = Rc::clone(&self.data);
         let layers = Rc::clone(&self.layers);
         let mode = self.mode;
+        let design = self.design;
         let description = match mode {
             Mode::Accounts => "Projected balances by account",
             Mode::Growth => "Starting balance, contributions and interest",
@@ -189,7 +198,7 @@ impl Chart {
             .y_domain(0., ceiling)
             .y_padding(0., 0.)
             .y_tick_format(axis_money)
-            .tooltip_content(move |&index, _, _| tooltip(&data, &layers, mode, index));
+            .tooltip_content(move |&index, _, _| tooltip(&data, &layers, mode, index, design));
         let chart = self
             .layers
             .iter()
@@ -204,65 +213,116 @@ impl Chart {
                         rgb(color)
                     }
                 };
-                chart
+                let chart = chart
                     .y(move |&index| layers[i].heights[index])
-                    .stroke(ink(layer.color))
-                    .fill(ink(layer.fill))
+                    .stroke(ink(layer.color));
+                let fill = ink(layer.fill);
+                match design {
+                    Design::Mosaic => chart.fill(fill),
+                    Design::Index => chart.fill(linear_gradient(
+                        180.,
+                        linear_color_stop(fill.blend(rgba(0xffffff2a)), 0.),
+                        linear_color_stop(fill.blend(rgba(0xffffff66)), 1.),
+                    )),
+                }
             });
         CrosshairChart(chart)
     }
-}
 
-impl Render for Chart {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn header(&self, window: &Window, cx: &Context<Self>) -> Div {
         let data = &self.data;
         let balance = amount_text(data.baseline.closing());
-        let compact = crate::design::compact(window);
-        let side = ((window.viewport_size().width.as_f32() - 380.) / 10.)
-            .floor()
-            .clamp(62., 90.);
-        let shares = self.shares();
-        let size = match balance.len() {
-            0..=10 if !compact => 64.,
-            0..=10 => 52.,
-            11..=13 if !compact => 48.,
-            _ => 36.,
-        };
         let heading = format!(
             "Projected balance on {}",
             date_text(data.scenario.end_date())
         );
+        let range = (data.scenario.interest().variance() > 0.).then(|| {
+            let text = range_text(data);
+            label()
+                .id("forecast-range")
+                .role(Role::Label)
+                .aria_label(text.clone())
+                .child(text)
+        });
+        let mosaic = self.design == Design::Mosaic;
+        let size = match self.design {
+            Design::Index if balance.len() > 13 => 32.,
+            Design::Index => 46.,
+            Design::Mosaic => match balance.len() {
+                0..=10 if !crate::design::compact(window) => 64.,
+                0..=10 => 52.,
+                11..=13 if !crate::design::compact(window) => 48.,
+                _ => 36.,
+            },
+        };
+        let total = div()
+            .id("forecast-total")
+            .role(Role::Label)
+            .aria_label(format!("{heading}, {balance}"))
+            .test_support()
+            .text_size(px(size))
+            .line_height(px(if mosaic { size + 8. } else { 54. }))
+            .font_weight(if mosaic {
+                FontWeight::SEMIBOLD
+            } else {
+                FontWeight::MEDIUM
+            })
+            .child(balance);
         let header = column()
-            .flex_1()
             .min_w_0()
-            .gap(px(5.))
+            .gap(px(if mosaic { 5. } else { 3. }))
             .child(
                 label()
-                    .text_size(px(14.))
+                    .text_size(px(if mosaic { 14. } else { 13. }))
                     .font_weight(FontWeight::MEDIUM)
-                    .child(heading.clone()),
+                    .child(heading),
             )
-            .child(
-                div()
-                    .id("forecast-total")
-                    .role(Role::Label)
-                    .aria_label(format!("{heading}, {balance}"))
-                    .test_support()
-                    .text_size(px(size))
-                    .line_height(px(size + 8.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(balance),
-            )
-            .when(data.scenario.interest().variance() > 0., |line| {
-                let text = range_text(data);
-                line.child(
-                    label()
-                        .id("forecast-range")
-                        .role(Role::Label)
-                        .aria_label(text.clone())
-                        .child(text),
+            .child(total);
+        if self.design == Design::Index {
+            let legend =
+                row()
+                    .flex_wrap()
+                    .gap_x(px(18.))
+                    .gap_y(px(6.))
+                    .children(self.layers.iter().map(|layer| {
+                        row()
+                            .gap(px(7.))
+                            .child(self.design.swatch(layer.color))
+                            .child(
+                                div()
+                                    .text_color(rgb(INK))
+                                    .max_w(px(150.))
+                                    .truncate()
+                                    .text_size(px(12.))
+                                    .child(layer.name.to_owned()),
+                            )
+                    }));
+            return column()
+                .w_full()
+                .flex_none()
+                .child(
+                    row()
+                        .justify_between()
+                        .child(header)
+                        .when(self.modes.len() > 1, |header| {
+                            header.child(self.controls(cx))
+                        }),
                 )
-            });
+                .child(
+                    row()
+                        .mt(px(5.))
+                        .flex_wrap()
+                        .justify_between()
+                        .gap(px(8.))
+                        .children(range)
+                        .child(legend),
+                );
+        }
+        let side = ((window.viewport_size().width.as_f32() - 380.) / 10.)
+            .floor()
+            .clamp(62., 90.);
+        let shares = self.shares();
+        let header = header.flex_1().children(range);
         column()
             .w_full()
             .flex_none()
@@ -287,24 +347,32 @@ impl Render for Chart {
                         header.child(self.controls(cx))
                     }),
             )
-            .child(
-                div()
-                    .id("forecast-plot")
-                    .test_support()
-                    .w_full()
-                    .h(px(if compact && !data.portfolio {
-                        186.
-                    } else {
-                        200.
-                    }))
-                    .mt(px(16.))
-                    .mb(px(16.))
-                    .child(self.plot()),
-            )
     }
 }
 
-fn layers(data: &Projection, mode: Mode) -> Rc<[Layer]> {
+impl Render for Chart {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let (height, above, below) = match self.design {
+            Design::Index => (255., 24., 25.),
+            Design::Mosaic if crate::design::compact(window) && !self.data.portfolio => {
+                (186., 16., 16.)
+            }
+            Design::Mosaic => (200., 16., 16.),
+        };
+        self.header(window, cx).child(
+            div()
+                .id("forecast-plot")
+                .test_support()
+                .w_full()
+                .h(px(height))
+                .mt(px(above))
+                .mb(px(below))
+                .child(self.plot()),
+        )
+    }
+}
+
+fn layers(data: &Projection, mode: Mode, design: Design) -> Rc<[Layer]> {
     let base = &data.baseline;
     let boundaries = 0..base.months.len() + 1;
     let mut layers = match mode {
@@ -329,7 +397,7 @@ fn layers(data: &Projection, mode: Mode) -> Rc<[Layer]> {
                 }
                 layers.push(Layer::new(
                     data.account(holding).name().to_owned(),
-                    holding.color(),
+                    design.color(holding.index),
                     Rc::clone(&holding.balances),
                 ));
             }
@@ -338,19 +406,19 @@ fn layers(data: &Projection, mode: Mode) -> Rc<[Layer]> {
         Mode::Growth => vec![
             Layer::new(
                 "Starting balance".into(),
-                account_color(2),
+                design.color(2),
                 vec![base.opening; boundaries.len()].into(),
             ),
             Layer::new(
                 "Contributions".into(),
-                account_color(1),
+                design.color(1),
                 std::iter::once(0.)
                     .chain(base.months.iter().map(|m| m.contributions()))
                     .collect(),
             ),
             Layer::new(
                 "Interest".into(),
-                account_color(0),
+                design.color(0),
                 std::iter::once(0.)
                     .chain(base.months.iter().map(|m| m.interest()))
                     .collect(),
@@ -360,7 +428,7 @@ fn layers(data: &Projection, mode: Mode) -> Rc<[Layer]> {
             return [
                 ("Lower", 0x707070, 0xf3f4f6, &data.lower),
                 ("Baseline", ACCENT, 0xa2c6ff, base),
-                ("Higher", account_color(0), 0xdae9ff, &data.higher),
+                ("Higher", design.color(0), 0xdae9ff, &data.higher),
             ]
             .into_iter()
             .map(|(name, color, fill, series)| {
@@ -458,6 +526,7 @@ fn tooltip(
     layers: &[Layer],
     mode: Mode,
     index: usize,
+    design: Design,
 ) -> impl IntoElement + use<> {
     let months = &data.baseline.months;
     let when = if index == 0 {
@@ -501,7 +570,7 @@ fn tooltip(
             view.children(layers.iter().map(|layer| {
                 row()
                     .gap(px(7.))
-                    .child(dot(layer.color))
+                    .child(design.swatch(layer.color))
                     .child(
                         label()
                             .min_w_0()
@@ -545,7 +614,7 @@ mod tests {
         cx.update(crate::design::init);
         cx.update(|cx| {
             let data = Projection::new(scenario(file()), None).unwrap();
-            let plot = Chart::new(data.into()).plot();
+            let plot = Chart::new(data.into(), crate::design::Design::Index).plot();
             let bounds = Bounds::new(point(px(0.), px(0.)), size(px(700.), px(250.)));
             let cursor = bounds.center();
             let state = plot.tooltip_state(cursor, bounds, cx).unwrap();
@@ -563,7 +632,7 @@ mod tests {
     #[test]
     fn stacked_heights_and_unstacked_tooltip_values_are_distinct() {
         let data = Projection::new(scenario(file()), None).unwrap();
-        let mut chart = Chart::new(data.into());
+        let mut chart = Chart::new(data.into(), crate::design::Design::Index);
         assert_eq!(chart.mode, Mode::Accounts);
         assert_eq!(chart.layers[1].amounts[0], 25_000.);
         assert_eq!(chart.layers[1].heights[0], chart.data.baseline.opening);
@@ -588,7 +657,7 @@ mod tests {
         let mut raw = file();
         raw["interest"] = json!({ "annualRate": -0.08 });
         let data = Projection::new(scenario(raw), Some("ira")).unwrap();
-        let chart = Chart::new(data.into());
+        let chart = Chart::new(data.into(), crate::design::Design::Index);
         assert_eq!(chart.modes, [Mode::Accounts]);
         assert_eq!(
             chart.layers[0].heights.last(),

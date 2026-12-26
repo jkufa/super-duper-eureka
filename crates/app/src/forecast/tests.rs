@@ -9,7 +9,7 @@ use retirement_core::{
 use serde_json::{Value, json};
 
 use super::{
-    Forecast, account_color,
+    Design, Forecast,
     data::{Period, Projection},
     grouped, money,
 };
@@ -61,7 +61,7 @@ fn portfolio_uses_core_totals_rates_and_original_colors() {
     let data = Projection::new(Rc::clone(&scenario), None).unwrap();
     let base = output.bands().baseline().total();
     assert_eq!(data.accounts.len(), 2);
-    assert_eq!(data.accounts[1].color(), account_color(2));
+    assert_eq!(data.accounts[1].index, 2);
     assert!(data.estimated(&data.accounts[0]));
     assert_eq!(data.baseline.opening, base.start_balance());
     assert_eq!(data.rate, Some(output.effective_rate()));
@@ -86,7 +86,7 @@ fn excluded_accounts_have_their_own_complete_forecast() {
     let scenario = scenario(file());
     let data = Projection::new(Rc::clone(&scenario), Some("cash")).unwrap();
     assert_eq!(data.accounts.len(), 1);
-    assert_eq!(data.accounts[0].color(), account_color(1));
+    assert_eq!(data.accounts[0].index, 1);
     assert_eq!(data.rate, Some(0.));
     assert_eq!(data.baseline.opening, 500.);
     assert_eq!(data.baseline.closing(), 500.);
@@ -155,7 +155,7 @@ fn chart_modes_hover_and_layout_at_minimum_width(cx: &mut TestAppContext) {
     cx.update(|cx| cx.set_reduce_motion(true));
     let (_, cx) = cx.add_window_view(|window, cx| {
         Root::new(
-            Forecast::build(scenario(file()), None, cx).unwrap(),
+            Forecast::build(scenario(file()), None, Design::Mosaic, cx).unwrap(),
             window,
             cx,
         )
@@ -190,7 +190,7 @@ fn month_inspection_and_band_changes_follow_real_clicks(cx: &mut TestAppContext)
     cx.update(|cx| cx.set_reduce_motion(true));
     let (_, cx) = cx.add_window_view(|window, cx| {
         Root::new(
-            Forecast::build(scenario(file()), Some("ira"), cx).unwrap(),
+            Forecast::build(scenario(file()), Some("ira"), Design::Mosaic, cx).unwrap(),
             window,
             cx,
         )
@@ -229,7 +229,7 @@ fn long_forecasts_page_by_year_and_keep_the_partial_final_month(cx: &mut TestApp
     raw["endDate"] = json!("2066-01-12");
     let (_, cx) = cx.add_window_view(|window, cx| {
         Root::new(
-            Forecast::build(scenario(raw), Some("cash"), cx).unwrap(),
+            Forecast::build(scenario(raw), Some("cash"), Design::Mosaic, cx).unwrap(),
             window,
             cx,
         )

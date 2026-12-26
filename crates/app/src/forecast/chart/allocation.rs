@@ -187,12 +187,18 @@ mod tests {
         raw["accounts"][0]["balance"] = json!(0.);
         raw["accounts"][0]["contributions"] = json!([]);
         raw["accounts"][2]["balance"] = json!(0.);
-        let mut chart = Chart::new(Projection::new(scenario(raw), None).unwrap().into());
+        let mut chart = Chart::new(
+            Projection::new(scenario(raw), None).unwrap().into(),
+            crate::design::Design::Mosaic,
+        );
         assert!(chart.shares().is_empty());
         chart.select(Mode::Growth);
         assert!(chart.shares().is_empty());
 
-        let mut chart = Chart::new(Projection::new(scenario(file()), None).unwrap().into());
+        let mut chart = Chart::new(
+            Projection::new(scenario(file()), None).unwrap().into(),
+            crate::design::Design::Mosaic,
+        );
         let data = &chart.data;
         let end = data.baseline.months.len();
         assert_eq!(
@@ -217,7 +223,10 @@ mod tests {
         use gpui_kit::{px, size, test::TestWindowExt};
         cx.update(crate::design::init);
         let (chart, cx) = cx.add_window_view(|_, _| {
-            Chart::new(Projection::new(scenario(file()), None).unwrap().into())
+            Chart::new(
+                Projection::new(scenario(file()), None).unwrap().into(),
+                crate::design::Design::Mosaic,
+            )
         });
         cx.simulate_resize(size(px(700.), px(650.)));
         cx.update(|window, cx| {

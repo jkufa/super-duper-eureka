@@ -583,3 +583,56 @@ fn individual_imports_stay_on_fidelity_until_the_last_suggestion(cx: &mut TestAp
         assert_eq!(app.current().unwrap().balance, 700.);
     });
 }
+
+#[gpui_kit::test]
+fn only_index_and_mosaic_shortcuts_switch_the_active_plan(cx: &mut TestAppContext) {
+    cx.update(crate::design::init);
+    let mut app = None;
+    let (_, cx) = cx.add_window_view(|window, cx| {
+        let planner = cx.new(|cx| Planner::new(date(), window, cx));
+        app = Some(planner.clone());
+        Root::new(planner, window, cx)
+    });
+    let app = app.unwrap();
+    cx.simulate_resize(size(px(1000.), px(650.)));
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        window.click("example", cx);
+        let plan = app.read(cx).plan.clone();
+        let forecast = app.read(cx).forecast.clone();
+        window.click("chart-growth", cx);
+        assert!(window.try_find("forecast-allocation").is_none());
+        for key in [
+            "cmd-2", "cmd-1", "cmd-3", "cmd-4", "cmd-5", "cmd-6", "cmd-0",
+        ] {
+            window.press(key, cx);
+            window.render_frame(cx);
+            assert_eq!(
+                window.try_find("forecast-allocation").is_some(),
+                key != "cmd-0"
+            );
+            assert!(
+                window
+                    .find("forecast-total")
+                    .label()
+                    .unwrap()
+                    .contains("$1,970,223")
+            );
+            assert_eq!(window.find("chart-growth").selected(), Some(true));
+        }
+        assert_eq!(app.read(cx).forecast, forecast);
+        assert_eq!(app.read(cx).plan, plan);
+        let id = plan.accounts[0].id.clone();
+        window.click(gpui_kit::SharedString::from(format!("select-{id}")), cx);
+        window.press("cmd-2", cx);
+        window.render_frame(cx);
+        assert!(window.find("forecast-allocation").visible());
+        assert_eq!(app.read(cx).selected.as_ref(), Some(&id));
+        window.click("add-rule", cx);
+        window.press("cmd-0", cx);
+        assert!(window.find("plan-editor").visible());
+        window.press("escape", cx);
+        window.click("portfolio", cx);
+        assert!(window.find("forecast-allocation").visible());
+    });
+}

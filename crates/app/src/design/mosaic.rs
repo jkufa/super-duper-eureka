@@ -1,6 +1,6 @@
 use gpui_kit::{Div, PathBuilder, canvas, div, point, prelude::*, px, rgb, rgba};
 
-use super::{COBALT, GREEN, INK, PAPER, SERIES, VERMILION};
+use super::{COBALT, GREEN, INK, MOSAIC, PAPER, VERMILION};
 
 #[derive(Clone, Copy)]
 pub enum Motif {
@@ -99,7 +99,7 @@ pub fn poster() -> Div {
             div()
                 .flex()
                 .flex_1()
-                .children(line.map(|(i, motif)| tile(SERIES[i], motif).flex_1().h_full()))
+                .children(line.map(|(i, motif)| tile(MOSAIC[i], motif).flex_1().h_full()))
         }),
     )
 }

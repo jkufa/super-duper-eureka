@@ -18,6 +18,7 @@ use gpui_kit::{
     prelude::*, px, size,
 };
 
+use design::{ChooseDesign, Design};
 use planner::Planner;
 
 gpui_kit::actions!(planner, [Quit]);
@@ -38,8 +39,13 @@ fn main() -> gpui_kit::Result<()> {
                 KeyBinding::new("cmd-q", Quit, None),
                 KeyBinding::new("cmd-w", Quit, None),
             ]);
-            cx.set_menus([Menu::new("Retirement Planner")
-                .items([MenuItem::action("Quit Retirement Planner", Quit)])]);
+            cx.set_menus([
+                Menu::new("Retirement Planner")
+                    .items([MenuItem::action("Quit Retirement Planner", Quit)]),
+                Menu::new("Design").items(
+                    Design::ALL.map(|design| MenuItem::action(design.name(), ChooseDesign(design))),
+                ),
+            ]);
             cx.on_window_closed(|cx, _| {
                 if cx.windows().is_empty() {
                     cx.quit();

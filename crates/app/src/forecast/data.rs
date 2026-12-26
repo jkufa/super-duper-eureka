@@ -6,8 +6,6 @@ use retirement_core::{
     schedule::Bucket,
 };
 
-use super::account_color;
-
 pub(super) struct Projection {
     pub scenario: Rc<Scenario>,
     pub portfolio: bool,
@@ -25,12 +23,6 @@ pub(super) struct Holding {
     pub rate: f64,
     /// Today's rolled balance followed by the close of each projected month.
     pub balances: Rc<[f64]>,
-}
-
-impl Holding {
-    pub fn color(&self) -> u32 {
-        account_color(self.index)
-    }
 }
 
 pub(super) struct Year {
