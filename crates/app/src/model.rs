@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use retirement_core::date::CalendarDate;
 use retirement_core::scenario::raw::{SalaryFile, ScenarioFile};
 use retirement_core::scenario::{
@@ -65,10 +67,10 @@ pub struct Link {
     pub fingerprint: Option<String>,
     pub remote_id: String,
     pub received_at: String,
-    /// The fetch day whose deposits you count separately, kept while travel dates the balance
+    /// Fetch days whose deposits you count separately, kept while travel dates the balance
     /// on another day.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub separate_day: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub separate_days: BTreeSet<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -151,7 +153,7 @@ impl Plan {
     }
 
     pub fn scenario(&self, today: CalendarDate) -> Result<Scenario, String> {
-        let mut included = std::collections::BTreeSet::new();
+        let mut included = BTreeSet::new();
         for key in self
             .accounts
             .iter()
@@ -204,7 +206,7 @@ impl Plan {
     }
 
     pub fn has_duplicate_links(&self) -> bool {
-        let mut seen = std::collections::BTreeSet::new();
+        let mut seen = BTreeSet::new();
         self.accounts
             .iter()
             .filter_map(Account::fingerprint)
@@ -233,7 +235,7 @@ impl Plan {
             fingerprint: remote.fingerprint.to_owned(),
             remote_id: remote.id.to_owned(),
             received_at: remote.received_at.to_owned(),
-            separate_day: None,
+            separate_days: BTreeSet::new(),
         };
         if let Some(id) = local {
             let existing = self
@@ -248,7 +250,11 @@ impl Plan {
             }
             existing.record(remote);
             existing.link = Some(Link {
-                separate_day: existing.link.take().and_then(|old| old.separate_day),
+                separate_days: existing
+                    .link
+                    .take()
+                    .map(|old| old.separate_days)
+                    .unwrap_or_default(),
                 ..link
             });
         } else {
@@ -277,7 +283,7 @@ impl Plan {
                 unavailable += 1;
             }
         }
-        let mut included = std::collections::BTreeSet::new();
+        let mut included = BTreeSet::new();
         for account in self.accounts.iter_mut().filter(|a| a.included) {
             if let Some(key) = account
                 .link
@@ -368,12 +374,13 @@ impl Account {
         if day == self.balance_as_of {
             return;
         }
-        if !self.balance_includes_deposits {
-            link.separate_day = Some(std::mem::take(&mut self.balance_as_of));
-        } else if link.separate_day.as_ref() == Some(&self.balance_as_of) {
-            link.separate_day = None;
+        if self.balance_includes_deposits {
+            link.separate_days.remove(&self.balance_as_of);
+        } else {
+            link.separate_days
+                .insert(std::mem::take(&mut self.balance_as_of));
         }
-        self.balance_includes_deposits = link.separate_day.as_ref() != Some(&day);
+        self.balance_includes_deposits = !link.separate_days.contains(&day);
         self.balance_as_of = day;
     }
 
@@ -647,6 +654,14 @@ mod tests {
             assert_eq!(reopened.accounts[0].balance_as_of, "2026-12-13");
             assert_eq!(opening(&reopened, home), expected, "{included}");
 
+            reopened.localize(&eastern, away);
+            reopened.accounts[0].balance_includes_deposits = false;
+            reopened.localize(&london, home);
+            assert_eq!(opening(&reopened, home), expected, "{included}");
+            reopened.localize(&eastern, away);
+            assert!(!reopened.accounts[0].balance_includes_deposits);
+
+            reopened.localize(&london, home);
             reopened.accounts[0].balance_includes_deposits = true;
             reopened.localize(&eastern, away);
             reopened.localize(&london, home);

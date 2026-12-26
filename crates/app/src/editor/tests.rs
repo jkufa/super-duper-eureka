@@ -176,7 +176,7 @@ fn linked_account_preserves_balance_date_link_and_rules(cx: &mut TestAppContext)
         fingerprint: None,
         remote_id: "remote".into(),
         received_at: "2026-12-13T01:00:00Z".into(),
-        separate_day: None,
+        separate_days: Default::default(),
     });
     account.annual_rate = Some(0.08);
     let edit = Edit::Account(Some(account.id.clone()));
