@@ -193,14 +193,14 @@ impl Planner {
                         let balance = amounts.dollars(a.balance);
                         let selected =
                             self.selected.as_ref() == Some(&id) && !self.show_connections;
-                        let state = if !a.included {
-                            "Excluded"
+                        let state: SharedString = if !a.included {
+                            "Excluded".into()
                         } else if a.balance_as_of != self.date.to_string() {
-                            "Estimated"
+                            format!("As of {}", a.balance_as_of).into()
                         } else if a.link.is_some() {
-                            "Fidelity"
+                            "Fidelity".into()
                         } else {
-                            a.category()
+                            a.category().into()
                         };
                         Button::new(SharedString::from(format!("select-{id}")))
                             .ghost()

@@ -230,6 +230,37 @@ fn a_fetched_balance_dated_tomorrow_after_travel_still_projects(cx: &mut TestApp
     });
 }
 
+#[gpui_kit::test]
+fn the_sidebar_dates_a_balance_that_is_older_than_today(cx: &mut TestAppContext) {
+    cx.update(crate::design::init);
+    let mut app = None;
+    let (_, cx) = cx.add_window_view(|window, cx| {
+        let planner = cx.new(|cx| Planner::new(date(), window, cx));
+        app = Some(planner.clone());
+        Root::new(planner, window, cx)
+    });
+    let app = app.unwrap();
+    cx.simulate_accessibility_activation();
+    cx.update(|window, cx| {
+        let mut plan = crate::model::Plan::example(date());
+        plan.accounts.truncate(2);
+        plan.accounts[0].balance = 10_000.;
+        plan.accounts[0].balance_as_of = "2026-12-01".into();
+        plan.accounts[0].contributions[0].timing = crate::model::Timing::OneTime {
+            on: "2026-12-10".into(),
+        };
+        app.update(cx, |app, cx| {
+            app.plan = plan;
+            app.select(None, cx);
+        });
+        window.render_frame(cx);
+        let tree = window.debug_a11y_tree_json().unwrap();
+        assert!(tree.contains("Workplace 401(k), As of 2026-12-01, $10,000"));
+        assert!(tree.contains("Roth IRA, Roth, $22,100"));
+        assert!(!tree.contains("Estimated, $"));
+    });
+}
+
 #[test]
 fn delayed_identity_excludes_only_the_duplicate_and_preserves_both_rules() {
     let mut plan = crate::model::Plan::example(date());
