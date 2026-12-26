@@ -7,7 +7,7 @@ mod weighted;
 use serde::Serialize;
 
 use super::{
-    MonthlyFlow, MonthlyRow, ProjectionError, Series, TraceSegment, project_account,
+    MonthlyRow, PeriodFlow, ProjectionError, Series, TraceSegment, project_account,
     trace_account_range, yearly_rows,
 };
 use crate::date::CalendarDate;
@@ -367,7 +367,8 @@ fn total_of<'a>(
         final_balance: 0.0,
         total_contributions: 0.0,
         total_interest: 0.0,
-        flows: vec![MonthlyFlow::default(); monthly.len()],
+        flows: vec![PeriodFlow::default(); monthly.len()],
+        yearly_flows: vec![PeriodFlow::default(); yearly_rows(&monthly).len()],
         monthly,
         yearly: Vec::new(),
     };
@@ -385,9 +386,11 @@ fn total_of<'a>(
             sum.contributions += row.contributions;
             sum.interest += row.interest;
         }
-        for (sum, flow) in total.flows.iter_mut().zip(&series.flows) {
-            sum.contributions += flow.contributions;
-            sum.interest += flow.interest;
+        for (sum, &flow) in total.flows.iter_mut().zip(&series.flows) {
+            sum.add(flow);
+        }
+        for (sum, &flow) in total.yearly_flows.iter_mut().zip(&series.yearly_flows) {
+            sum.add(flow);
         }
     }
     let rows_are_finite = total.monthly.iter().all(|row| {
@@ -396,7 +399,8 @@ fn total_of<'a>(
     let flows_are_finite = total
         .flows
         .iter()
-        .all(|flow| flow.contributions.is_finite() && flow.interest.is_finite());
+        .chain(&total.yearly_flows)
+        .all(|flow| flow.is_finite());
     if !(total.start_balance.is_finite() && rows_are_finite && flows_are_finite) {
         return Err(ProjectionError::ScenarioNotFinite);
     }

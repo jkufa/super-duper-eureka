@@ -209,7 +209,7 @@ mod tests {
                 .collect::<Vec<_>>()
         );
         chart.select(Mode::Growth);
-        let totals = chart.data.baseline.period(0..end);
+        let totals = chart.data.baseline.whole();
         assert_eq!(
             chart.shares(),
             [totals.opening, totals.deposits, totals.interest].map(|value| value / totals.closing)

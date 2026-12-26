@@ -94,7 +94,7 @@ fn partial_years_and_months_show_flows_in_the_period_only() {
     assert_eq!(data.years[0].months, 0..1);
     assert_eq!(data.years[1].months, 1..3);
     assert_eq!(
-        data.baseline.period(1..3),
+        data.baseline.year(&data.years[1]),
         Period {
             opening: 12100.,
             deposits: 200.,
@@ -103,7 +103,7 @@ fn partial_years_and_months_show_flows_in_the_period_only() {
         }
     );
     assert_eq!(
-        data.baseline.period(2..3),
+        data.baseline.month(2),
         Period {
             opening: 12200.,
             deposits: 100.,
@@ -133,14 +133,34 @@ fn a_month_shows_its_own_deposits_not_the_rounded_difference_of_totals() {
     ]);
     let id = file["accounts"][0]["id"].as_str().unwrap().to_owned();
     let data = Projection::new(scenario(file), Some(&id)).unwrap();
-    let january = data.baseline.period(1..2);
+    let january = data.baseline.month(1);
     assert_eq!(january.deposits, 99.5);
     assert_eq!(Amounts::Shown.projected(january.deposits), "$100");
-    let all = data.baseline.period(0..data.baseline.months.len());
     assert_eq!(
-        all.deposits,
+        data.baseline.whole().deposits,
         data.baseline.months.last().unwrap().contributions()
     );
+}
+
+#[test]
+fn a_year_of_deposits_across_accounts_rounds_like_its_closing_balance() {
+    let account = |id: &str, january: f64, february: f64| {
+        let deposit = |month: &str, amount: f64, on: &str| {
+            json!({ "id": format!("{id}-{month}"), "name": month, "type": "flat", "amount": amount,
+                    "timing": { "frequency": "oneTime", "on": on } })
+        };
+        json!({ "id": id, "name": id, "kind": "other", "included": true, "balance": 0, "balanceAsOf": "2026-12-15", "contributions": [
+            deposit("january", january, "2027-01-15"),
+            deposit("february", february, "2027-02-15"),
+        ] })
+    };
+    let mut file = file();
+    file["interest"] = json!({ "annualRate": 0. });
+    file["accounts"] = json!([account("a", 12.5, 11.11), account("b", 21.02, 54.87)]);
+    let data = Projection::new(scenario(file), None).unwrap();
+    let year = data.baseline.year(&data.years[1]);
+    assert_eq!(Amounts::Shown.projected(year.deposits), "$100");
+    assert_eq!(Amounts::Shown.projected(year.closing), "$100");
 }
 
 #[test]

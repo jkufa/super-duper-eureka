@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 
 use super::{
-    MonthlyFlow, MonthlyRow, ProjectionError, Series, YearlyRow, project_account,
+    MonthlyRow, PeriodFlow, ProjectionError, Series, YearlyRow, project_account,
     trace_account_range,
 };
 use crate::date::CalendarDate;
@@ -136,8 +136,8 @@ fn month_row(year: i16, month: i8, balance: f64, contributions: f64, interest: f
     }
 }
 
-fn flow(contributions: f64, interest: f64) -> MonthlyFlow {
-    MonthlyFlow {
+fn flow(contributions: f64, interest: f64) -> PeriodFlow {
+    PeriodFlow {
         contributions,
         interest,
     }
@@ -203,6 +203,7 @@ mod compound_ported_from_compound_test {
                 ],
                 flows: vec![flow(150.0, 1100.0), flow(0.0, 2250.0)],
                 yearly: vec![year_row(2026, 4500.0, 150.0, 3350.0)],
+                yearly_flows: vec![flow(150.0, 3350.0)],
             }
         );
     }
@@ -300,6 +301,7 @@ mod project_account_ported_from_project_account_test {
                     year_row(2026, 8630.0, 220.0, 6410.0),
                     year_row(2027, 17_470.0, 330.0, 15_140.0),
                 ],
+                yearly_flows: vec![flow(220.0, 6410.0), flow(110.0, 8730.0)],
             }
         );
     }
@@ -327,6 +329,7 @@ mod project_account_ported_from_project_account_test {
                     monthly: vec![],
                     flows: vec![],
                     yearly: vec![],
+                    yearly_flows: vec![],
                 },
                 "{from} to {to}"
             );
@@ -497,6 +500,7 @@ mod project_account_over_part_of_a_month {
                     monthly: vec![month_row(2026, 11, balance, 100.0, interest)],
                     flows: vec![flow(100.0, interest)],
                     yearly: vec![year_row(2026, balance, 100.0, interest)],
+                    yearly_flows: vec![flow(100.0, interest)],
                 },
                 "{compounding}"
             );

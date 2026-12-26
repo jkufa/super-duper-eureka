@@ -149,7 +149,7 @@ impl Forecast {
 
     fn summary(&self, design: Design, amounts: Amounts) -> Div {
         let data = &self.projection;
-        let totals = data.baseline.period(0..data.baseline.months.len());
+        let totals = data.baseline.whole();
         let estimated = data.accounts.iter().any(|account| data.estimated(account));
         let opening = if estimated {
             "Est. starting balance"

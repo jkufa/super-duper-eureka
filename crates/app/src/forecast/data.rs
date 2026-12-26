@@ -2,7 +2,7 @@ use std::{ops::Range, rc::Rc};
 
 use retirement_core::{
     project::{
-        Band, MonthlyFlow, MonthlyRow, Series, WeightedSeries, project_scenario, trace_account,
+        Band, MonthlyRow, PeriodFlow, Series, WeightedSeries, project_scenario, trace_account,
     },
     scenario::{Account, Compounding, Scenario},
     schedule::Bucket,
@@ -28,6 +28,8 @@ pub(super) struct Holding {
 }
 
 pub(super) struct Year {
+    /// Position among the projected calendar years.
+    index: usize,
     pub year: i16,
     pub months: Range<usize>,
     pub weighted_rate: Option<f64>,
@@ -37,7 +39,9 @@ pub(super) struct Timeline {
     pub opening: f64,
     pub months: Vec<MonthlyRow>,
     /// One flow per month in `months`.
-    flows: Vec<MonthlyFlow>,
+    monthly: Vec<PeriodFlow>,
+    /// One flow per calendar year in `months`.
+    yearly: Vec<PeriodFlow>,
 }
 
 impl From<&Series> for Timeline {
@@ -45,7 +49,8 @@ impl From<&Series> for Timeline {
         Self {
             opening: series.start_balance(),
             months: series.monthly().to_vec(),
-            flows: series.flows().to_vec(),
+            monthly: series.flows().to_vec(),
+            yearly: series.yearly_flows().to_vec(),
         }
     }
 }
@@ -55,7 +60,8 @@ impl From<&WeightedSeries> for Timeline {
         Self {
             opening: series.start_balance(),
             months: series.monthly().to_vec(),
-            flows: series.flows().to_vec(),
+            monthly: series.flows().to_vec(),
+            yearly: series.yearly_flows().to_vec(),
         }
     }
 }
@@ -81,21 +87,29 @@ impl Timeline {
         self.balance(self.months.len())
     }
 
-    pub fn period(&self, months: Range<usize>) -> Period {
-        let (deposits, interest) = if months.start == 0 {
-            let last = self.months[months.end - 1];
-            (last.contributions(), last.interest())
-        } else {
-            self.flows[months.clone()]
-                .iter()
-                .fold((0., 0.), |(deposits, interest), flow| {
-                    (deposits + flow.contributions(), interest + flow.interest())
-                })
-        };
+    pub fn whole(&self) -> Period {
+        let last = self.months.last();
+        Period {
+            opening: self.opening,
+            deposits: last.map_or(0., |row| row.contributions()),
+            interest: last.map_or(0., |row| row.interest()),
+            closing: self.closing(),
+        }
+    }
+
+    pub fn year(&self, year: &Year) -> Period {
+        self.period(year.months.clone(), self.yearly[year.index])
+    }
+
+    pub fn month(&self, index: usize) -> Period {
+        self.period(index..index + 1, self.monthly[index])
+    }
+
+    fn period(&self, months: Range<usize>, flow: PeriodFlow) -> Period {
         Period {
             opening: self.balance(months.start),
-            deposits,
-            interest,
+            deposits: flow.contributions(),
+            interest: flow.interest(),
             closing: self.balance(months.end),
         }
     }
@@ -157,10 +171,12 @@ impl Projection {
             .months
             .chunk_by(|a, b| a.year() == b.year())
             .zip(total.yearly())
-            .scan(0, |offset, (rows, yearly)| {
+            .enumerate()
+            .scan(0, |offset, (index, (rows, yearly))| {
                 let start = *offset;
                 *offset += rows.len();
                 Some(Year {
+                    index,
                     year: yearly.row().year(),
                     months: start..*offset,
                     weighted_rate: yearly.weighted_rate(),

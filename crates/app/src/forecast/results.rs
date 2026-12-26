@@ -187,7 +187,7 @@ impl Results {
         let amounts = Amounts::of(cx);
         let number = year.year;
         let open = self.expanded.contains(&number);
-        let period = data.timeline(self.band).period(year.months.clone());
+        let period = data.timeline(self.band).year(year);
         column()
             .child(
                 button(format!("forecast-year-{number}"))
@@ -232,7 +232,7 @@ impl Results {
         let timeline = data.timeline(self.band);
         let current = timeline.months[index];
         let name = MONTHS[current.month() as usize - 1];
-        let period = timeline.period(index..index + 1);
+        let period = timeline.month(index);
         let open = self.showing(index);
         column()
             .bg(rgb(PALE))
@@ -467,7 +467,7 @@ mod tests {
             (Band::Positive, "8.00%"),
         ] {
             let step = Step::read(&data, &data.accounts[0], band, 0).unwrap();
-            assert_eq!(step.amounts, data.timeline(band).period(0..1));
+            assert_eq!(step.amounts, data.timeline(band).month(0));
             assert!(step.calculation.contains("17 of 31 days from Dec 15, 2026"));
             assert!(step.calculation.contains(rate));
             assert_eq!(

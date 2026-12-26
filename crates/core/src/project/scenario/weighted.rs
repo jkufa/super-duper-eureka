@@ -1,7 +1,7 @@
 use serde::Serialize;
 
 use super::{AccountProjection, BandProjection};
-use crate::project::{MonthlyFlow, MonthlyRow, ProjectionError, YearlyRow};
+use crate::project::{MonthlyRow, PeriodFlow, ProjectionError, YearlyRow};
 
 /// The baseline band, whose total's yearly rows carry the balance-weighted rate.
 #[derive(Debug, PartialEq, Serialize)]
@@ -33,8 +33,10 @@ pub struct WeightedSeries {
     total_interest: f64,
     monthly: Vec<MonthlyRow>,
     #[serde(skip)]
-    flows: Vec<MonthlyFlow>,
+    flows: Vec<PeriodFlow>,
     yearly: Vec<WeightedYearlyRow>,
+    #[serde(skip)]
+    yearly_flows: Vec<PeriodFlow>,
 }
 
 impl WeightedSeries {
@@ -61,13 +63,18 @@ impl WeightedSeries {
     }
 
     /// One flow per monthly row, in the same order.
-    pub fn flows(&self) -> &[MonthlyFlow] {
+    pub fn flows(&self) -> &[PeriodFlow] {
         &self.flows
     }
 
     /// One row per calendar year in the range, at its last counted segment.
     pub fn yearly(&self) -> &[WeightedYearlyRow] {
         &self.yearly
+    }
+
+    /// One flow per yearly row, in the same order.
+    pub fn yearly_flows(&self) -> &[PeriodFlow] {
+        &self.yearly_flows
     }
 }
 
@@ -136,6 +143,7 @@ impl<'a> BandProjection<'a> {
                 total_interest: total.total_interest,
                 monthly: total.monthly,
                 flows: total.flows,
+                yearly_flows: total.yearly_flows,
                 yearly,
             },
             accounts,
