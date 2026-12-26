@@ -229,8 +229,9 @@ impl Planner {
         };
         let plan = written.or(self.original.as_ref()).unwrap_or(&self.plan);
         let (mut next, _) = self.connections.refreshed(plan);
-        localize(&mut next, self.date);
-        let valid = next.scenario(self.date).is_ok() || next.only_ended(self.date);
+        let date = today();
+        localize(&mut next, date);
+        let valid = next.scenario(date).is_ok() || next.only_ended(date);
         if valid && store.save(&next).is_err() {
             tracing::error!("Refreshed balances could not be saved before quitting");
         }
@@ -745,7 +746,7 @@ mod tests {
     fn assert_waiting_refresh_survives(close_window: bool, cx: &mut TestAppContext) {
         let folder = env::temp_dir().join(crate::model::new_id());
         let store = Arc::new(Store::at(folder.clone()).unwrap());
-        let (planner, cx) = cx.add_window_view(|w, cx| Planner::new(today(), w, cx));
+        let (planner, cx) = cx.add_window_view(|w, cx| Planner::new(earlier(), w, cx));
         let mut account = RemoteAccount {
             raw_type: None,
             id: "work".into(),
@@ -757,7 +758,7 @@ mod tests {
             balance: 500.,
             fingerprint: None,
         };
-        let mut plan = Plan::empty(today());
+        let mut plan = Plan::empty(earlier());
         plan.attach(&account, None).unwrap();
         cx.update(|window, cx| {
             planner.update(cx, |app, cx| {
@@ -765,6 +766,8 @@ mod tests {
                 app.plan = plan;
                 app.edit(Edit::Assumptions, window, cx);
                 account.balance = 725.;
+                account.as_of = today().to_string();
+                account.received_at = jiff::Timestamp::now().to_string();
                 account.fingerprint = Some("stable".into());
                 app.received(
                     AccountReport {
@@ -783,6 +786,8 @@ mod tests {
         }
         let persisted = store.read(today()).unwrap();
         assert_eq!(persisted.accounts[0].balance, 725.);
+        assert_eq!(persisted.accounts[0].balance_as_of, today().to_string());
+        assert!(persisted.accounts[0].balance_includes_deposits);
         let link = persisted.accounts[0].link.as_ref().unwrap();
         assert_eq!(link.fingerprint.as_deref(), Some("stable"));
         fs::remove_dir_all(folder).unwrap();
