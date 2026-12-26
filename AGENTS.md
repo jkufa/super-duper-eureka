@@ -45,3 +45,4 @@ Review agents check all applicable rules on every Rust PR. Search the log before
 
 - Test comparisons at equality as well as on the failing side.
 - Exercise every parsed enum variant and both present and absent optional values. Check the parsed value against the original input and its round trip.
+- Check the concrete types at each call site before introducing or retaining a generic parameter. Specialize helpers used with a single type at a single site.
