@@ -1,0 +1,5 @@
+The [desktop feasibility report](../../implementation/retirement-desktop-research.html) includes two native GPUIX Svelte 0.6.0 headless captures on Apple Silicon. The experiment generated one SVG source mask per color from annual calculator output and tested pointer selection and Right-arrow navigation. Node 24.13 ran the probe outside the workspace.
+
+For shared edits, preserve fields by rule ID. With the basic CLI fixture's 401k disabled, a round trip through the web form dropped the disabled flag and converted its salary basis. Reuse the domain model for MCP writes and test unchanged fields explicitly.
+
+Swift follow-up: a SwiftUI Form, Swift Charts plot and six-column Table rendered offscreen on macOS 15.7.9 with a macOS 14 deployment target. Use an explicit year domain for integer calendar years. A separate Swift Process/JSONDecoder probe exercised the existing CLI and reproduced both baseline balances. The study embeds the native capture and compares the helper-process and all-Swift options.
