@@ -65,6 +65,10 @@ pub struct Link {
     pub fingerprint: Option<String>,
     pub remote_id: String,
     pub received_at: String,
+    /// The fetch day whose deposits you count separately, kept while travel dates the balance
+    /// on another day.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub separate_day: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -229,6 +233,7 @@ impl Plan {
             fingerprint: remote.fingerprint.to_owned(),
             remote_id: remote.id.to_owned(),
             received_at: remote.received_at.to_owned(),
+            separate_day: None,
         };
         if let Some(id) = local {
             let existing = self
@@ -242,7 +247,10 @@ impl Plan {
                 return Err("The new connection has older data. Refresh and try again.".into());
             }
             existing.record(remote);
-            existing.link = Some(link);
+            existing.link = Some(Link {
+                separate_day: existing.link.take().and_then(|old| old.separate_day),
+                ..link
+            });
         } else {
             self.accounts.push(Account {
                 id: new_id(),
@@ -283,30 +291,26 @@ impl Plan {
         unavailable
     }
 
-    /// Accounts whose balance failed still report who they are, so a replacement login can match.
+    /// Accounts whose balance is missing or older than the saved one still report who they are,
+    /// so a replacement login can match.
     fn identify(&mut self, report: &AccountReport) {
         let links = self.accounts.iter_mut().filter_map(|a| a.link.as_mut());
         for link in links.filter(|link| link.fingerprint.is_none()) {
-            link.fingerprint = report
-                .unavailable
-                .iter()
-                .find(|account| account.id == link.remote_id)
-                .and_then(|account| account.fingerprint.to_owned());
+            let available = report.available.iter().map(|a| (&a.id, &a.fingerprint));
+            let unavailable = report.unavailable.iter().map(|a| (&a.id, &a.fingerprint));
+            link.fingerprint = available
+                .chain(unavailable)
+                .find(|(id, _)| **id == link.remote_id)
+                .and_then(|(_, fingerprint)| fingerprint.to_owned());
         }
     }
 
-    /// Moves fetched balances back to the day they were fetched in `zone`, so travelling west
-    /// never leaves one dated after today.
-    pub fn localize(&mut self, zone: &TimeZone) {
+    /// Dates fetched balances by the day they were fetched in `zone`, but never after `today`.
+    pub fn localize(&mut self, zone: &TimeZone, today: CalendarDate) {
         for account in &mut self.accounts {
-            let fetched = account
-                .link
-                .as_ref()
-                .and_then(Link::fetched_at)
-                .map(|instant| zone.to_datetime(instant).date().to_string());
-            if let Some(day) = fetched.filter(|day| *day < account.balance_as_of) {
-                account.balance_as_of = day;
-                account.balance_includes_deposits = true;
+            if let Some(fetched) = account.link.as_ref().and_then(Link::fetched_at) {
+                let day = zone.to_datetime(fetched).date().to_string();
+                account.date_balance(day.min(today.to_string()));
             }
         }
     }
@@ -345,20 +349,31 @@ impl Account {
         true
     }
 
-    /// Takes the balance and its day. The deposit cutoff only resets when that day changes.
+    /// A repeated fetch keeps its day, because `localize` already dated it.
     fn record(&mut self, remote: &RemoteAccount) {
         let previous = self.link.as_ref().and_then(Link::fetched_at);
-        let same_fetch = previous.is_some() && previous == remote.received_at.parse().ok();
-        let day = if same_fetch {
-            remote.as_of.as_str().min(&self.balance_as_of)
-        } else {
-            &remote.as_of
-        }
-        .to_owned();
-        if self.link.is_none() || day != self.balance_as_of {
-            self.balance_includes_deposits = true;
-        }
         self.balance = remote.balance;
+        if previous.is_none() || previous != remote.received_at.parse().ok() {
+            self.date_balance(remote.as_of.to_owned());
+        }
+    }
+
+    /// Each day starts with its deposits included, unless you chose to count them separately.
+    fn date_balance(&mut self, day: String) {
+        let Some(link) = &mut self.link else {
+            self.balance_includes_deposits = true;
+            self.balance_as_of = day;
+            return;
+        };
+        if day == self.balance_as_of {
+            return;
+        }
+        if !self.balance_includes_deposits {
+            link.separate_day = Some(std::mem::take(&mut self.balance_as_of));
+        } else if link.separate_day.as_ref() == Some(&self.balance_as_of) {
+            link.separate_day = None;
+        }
+        self.balance_includes_deposits = link.separate_day.as_ref() != Some(&day);
         self.balance_as_of = day;
     }
 
@@ -567,7 +582,7 @@ mod tests {
         plan.accounts[0].balance_includes_deposits = false;
         assert!(plan.scenario(today).is_err());
 
-        plan.localize(&eastern);
+        plan.localize(&eastern, today);
         assert_eq!(plan.accounts[0].balance_as_of, "2026-12-12");
         assert!(plan.accounts[0].balance_includes_deposits);
         assert_eq!(opening(&plan, today), 10_000.);
@@ -592,14 +607,70 @@ mod tests {
     }
 
     #[test]
-    fn localizing_leaves_manual_and_eastward_dates_alone() {
+    fn localizing_leaves_manual_dates_alone_and_never_passes_today() {
         let mut plan = Plan::example(CalendarDate::new(2026, 12, 13).unwrap());
         plan.attach(&fetched("2026-12-12T17:00:00Z", "2026-12-12"), None)
             .unwrap();
         plan.accounts[3].balance_includes_deposits = false;
         let before = plan.clone();
-        plan.localize(&TimeZone::get("Asia/Tokyo").unwrap());
+        let today = CalendarDate::new(2026, 12, 12).unwrap();
+        plan.localize(&TimeZone::get("Asia/Tokyo").unwrap(), today);
         assert_eq!(plan, before);
+    }
+
+    #[test]
+    fn returning_east_restores_the_fetch_day_and_its_deposit_choice() {
+        let eastern = TimeZone::get("America/New_York").unwrap();
+        let london = TimeZone::get("Europe/London").unwrap();
+        let away = CalendarDate::new(2026, 12, 12).unwrap();
+        let home = CalendarDate::new(2026, 12, 14).unwrap();
+        let snapshot = fetched("2026-12-13T00:30:00Z", "2026-12-13");
+        for (included, expected) in [(true, 10_000.), (false, 10_500.)] {
+            let mut plan = Plan::empty(home);
+            plan.interest.annual_rate = 0.;
+            plan.interest.variance = 0.;
+            plan.attach(&snapshot, None).unwrap();
+            let mut deposit = Rule::monthly(500., None);
+            deposit.timing = Timing::OneTime {
+                on: "2026-12-13".into(),
+            };
+            plan.accounts[0].contributions = vec![deposit];
+            plan.accounts[0].balance_includes_deposits = included;
+
+            plan.localize(&eastern, away);
+            assert_eq!(plan.accounts[0].balance_as_of, "2026-12-12");
+            assert!(plan.accounts[0].balance_includes_deposits);
+            let mut reopened: Plan =
+                serde_json::from_str(&serde_json::to_string(&plan).unwrap()).unwrap();
+            reopened.localize(&london, home);
+            assert_eq!(reopened.refresh(&available(&snapshot)), 0);
+            assert_eq!(reopened.accounts[0].balance_as_of, "2026-12-13");
+            assert_eq!(opening(&reopened, home), expected, "{included}");
+
+            reopened.accounts[0].balance_includes_deposits = true;
+            reopened.localize(&eastern, away);
+            reopened.localize(&london, home);
+            assert_eq!(opening(&reopened, home), 10_000.);
+        }
+    }
+
+    #[test]
+    fn an_older_balance_still_identifies_its_account() {
+        let mut plan = Plan::empty(CalendarDate::new(2026, 12, 13).unwrap());
+        let mut saved = fetched("2026-12-12T17:00:00Z", "2026-12-12");
+        saved.fingerprint = None;
+        plan.attach(&saved, None).unwrap();
+        let mut replacement = fetched("2026-12-12T17:30:00Z", "2026-12-12");
+        replacement.id = "replacement".into();
+        assert!(plan.linked(&replacement).is_none());
+
+        let mut report = available(&fetched("2026-12-12T16:00:00Z", "2026-12-12"));
+        report.available[0].balance = 1.;
+        report.available.push(replacement.clone());
+        assert_eq!(plan.refresh(&report), 1);
+        assert_eq!(plan.accounts[0].balance, 10_000.);
+        assert_eq!(plan.linked(&replacement).unwrap().id, plan.accounts[0].id);
+        assert!(plan.attach(&replacement, None).is_err());
     }
 
     #[test]

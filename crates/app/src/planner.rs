@@ -25,9 +25,9 @@ pub fn today() -> CalendarDate {
     CalendarDate::parse(&date).unwrap_or_else(|| unreachable!("System date outside 0001–9999"))
 }
 
-fn localize(plan: &mut Plan) {
+fn localize(plan: &mut Plan, today: CalendarDate) {
     if let Ok(zone) = jiff::tz::TimeZone::try_system() {
-        plan.localize(&zone);
+        plan.localize(&zone, today);
     }
 }
 
@@ -305,7 +305,7 @@ impl Planner {
 
     fn reload(&mut self, cx: &mut Context<Self>) {
         self.error = None;
-        localize(&mut self.plan);
+        localize(&mut self.plan, self.date);
         self.forecast = match self.project(&self.plan, self.selected.as_deref(), cx) {
             Ok(view) => view,
             Err(e) => {
@@ -435,7 +435,7 @@ impl Planner {
         if self.saving.is_some() {
             return;
         }
-        localize(&mut next);
+        localize(&mut next, self.date);
         let mut added = next
             .accounts
             .iter()

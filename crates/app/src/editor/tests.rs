@@ -176,6 +176,7 @@ fn linked_account_preserves_balance_date_link_and_rules(cx: &mut TestAppContext)
         fingerprint: None,
         remote_id: "remote".into(),
         received_at: "2026-12-13T01:00:00Z".into(),
+        separate_day: None,
     });
     account.annual_rate = Some(0.08);
     let edit = Edit::Account(Some(account.id.clone()));
@@ -898,7 +899,6 @@ fn typed_amounts_show_while_editing_and_hide_after_leaving_the_field(cx: &mut Te
     editor.press("shift-tab");
     assert_eq!(editor.find("account-balance").value(), Some("83917"));
 
-    editor.click("account-name");
     editor.cx.deactivate_window();
     assert_eq!(editor.find("account-balance").value(), Some(HIDDEN));
     let tree = editor.cx.update(|window, _| window.debug_a11y_tree_json());
@@ -909,6 +909,7 @@ fn typed_amounts_show_while_editing_and_hide_after_leaving_the_field(cx: &mut Te
     editor.press("end");
     editor.cx.update(|window, cx| window.input("5", cx));
 
+    editor.click("account-name");
     editor.click("editor-save");
     let saved = editor.saved();
     assert_eq!(saved.accounts[0].balance, 839_175.);
