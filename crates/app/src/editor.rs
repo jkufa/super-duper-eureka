@@ -27,6 +27,7 @@ use rule::RuleForm;
 pub enum Edit {
     Assumptions,
     Account(Option<String>),
+    Import(retirement_sync::RemoteAccount),
     Rule {
         account_id: String,
         rule_id: Option<String>,
@@ -68,11 +69,40 @@ impl Editor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let mut original = plan.clone();
         let form = match edit {
             Edit::Assumptions => Form::Assumptions(Assumptions::new(plan, today, window, cx)),
-            Edit::Account(id) => {
-                AccountForm::new(id, plan, today, window, cx).map_or(Form::Missing, Form::Account)
+            Edit::Account(None) => {
+                Form::Account(AccountForm::new(None, plan, true, today, window, cx))
             }
+            Edit::Account(Some(id)) => plan
+                .accounts
+                .iter()
+                .find(|account| account.id == id)
+                .map_or(Form::Missing, |account| {
+                    Form::Account(AccountForm::new(
+                        Some(account),
+                        plan,
+                        false,
+                        today,
+                        window,
+                        cx,
+                    ))
+                }),
+            Edit::Import(remote) => original
+                .attach(&remote, None)
+                .ok()
+                .and_then(|()| original.accounts.last())
+                .map_or(Form::Missing, |account| {
+                    Form::Account(AccountForm::new(
+                        Some(account),
+                        plan,
+                        true,
+                        today,
+                        window,
+                        cx,
+                    ))
+                }),
             Edit::Rule {
                 account_id,
                 rule_id,
@@ -83,12 +113,12 @@ impl Editor {
         let focus = cx.focus_handle();
         match &form {
             Form::Assumptions(fields) => fields.horizon().focus(window, cx),
-            Form::Account(fields) => fields.name.focus(window, cx),
+            Form::Account(fields) => fields.focus(window, cx),
             Form::Rule(fields) => fields.name.focus(window, cx),
             Form::Missing => focus.focus(window, cx),
         }
         Self {
-            original: plan.clone(),
+            original,
             today,
             form,
             problem: None,
@@ -227,7 +257,10 @@ impl Render for Editor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (title, action) = match &self.form {
             Form::Assumptions(_) => ("Plan assumptions", "Save changes"),
-            Form::Account(fields) if fields.id.is_none() => ("Add account", "Add account"),
+            Form::Account(fields) if fields.creating() && fields.linked => {
+                ("Add Fidelity account", "Add to plan")
+            }
+            Form::Account(fields) if fields.creating() => ("Add account", "Add account"),
             Form::Account(fields) if fields.linked => ("Edit linked account", "Save changes"),
             Form::Account(_) => ("Edit account", "Save changes"),
             Form::Rule(fields) if fields.id.is_none() => ("Add contribution", "Add contribution"),

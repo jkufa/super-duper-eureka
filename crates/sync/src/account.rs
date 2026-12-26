@@ -10,12 +10,15 @@ use uuid::NonNilUuid;
 
 use crate::{Error, http::Client};
 
+const ACCOUNT_MASK: &str = " ••••";
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct RemoteAccount {
     /// Digest of the brokerage and institution account ID, stable across connections when reported.
     pub fingerprint: Option<String>,
     pub id: String,
     pub name: String,
+    pub raw_type: Option<String>,
     pub institution: String,
     /// Nonnegative USD net value, including securities.
     pub balance: f64,
@@ -23,6 +26,14 @@ pub struct RemoteAccount {
     pub as_of: String,
     /// The same fetch instant in UTC, including subsecond precision when present.
     pub received_at: String,
+}
+
+impl RemoteAccount {
+    pub fn label(&self) -> &str {
+        self.name
+            .split_once(ACCOUNT_MASK)
+            .map_or(&self.name, |(label, _)| label)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -153,8 +164,11 @@ struct Details {
 #[serde(rename_all = "snake_case")]
 enum Status {
     Open,
+    Closed,
+    Archived,
+    Unavailable,
     #[serde(other)]
-    Inactive,
+    Unknown,
 }
 
 fn status<'de, D: Deserializer<'de>>(reader: D) -> Result<Option<Status>, D::Error> {
@@ -193,7 +207,7 @@ impl Details {
                     && suffix.bytes().all(|b| b.is_ascii_alphanumeric())
                     && !label.ends_with(suffix) =>
             {
-                format!("{label} ••••{suffix}")
+                format!("{label}{ACCOUNT_MASK}{suffix}")
             }
             _ => label.to_owned(),
         }
@@ -284,6 +298,7 @@ struct Investment {
     fingerprint: Option<String>,
     id: AccountId,
     name: String,
+    raw_type: Option<String>,
     unavailable: Option<Error>,
 }
 
@@ -318,11 +333,17 @@ impl AccountList {
             let unavailable = match details.as_ref() {
                 _ if connection.disabled => Some(Error::Disabled),
                 None => Some(Error::InvalidResponse),
-                Some(d) if d.status == Some(Status::Inactive) => Some(Error::Inactive),
-                _ => None,
+                Some(d) => match d.status {
+                    None | Some(Status::Open) => None,
+                    Some(Status::Closed) => Some(Error::Closed),
+                    Some(Status::Archived) => Some(Error::Archived),
+                    Some(Status::Unavailable) => Some(Error::Unavailable),
+                    Some(Status::Unknown) => Some(Error::UnknownStatus),
+                },
             };
             investments.push(Investment {
                 fingerprint: details.as_ref().and_then(Details::fingerprint),
+                raw_type: details.and_then(|d| d.raw_type),
                 id: identity.id,
                 name,
                 unavailable,
@@ -384,6 +405,7 @@ impl Client<'_> {
             match result {
                 Ok(balance) => report.available.push(RemoteAccount {
                     fingerprint: account.fingerprint,
+                    raw_type: account.raw_type,
                     id,
                     name,
                     institution,

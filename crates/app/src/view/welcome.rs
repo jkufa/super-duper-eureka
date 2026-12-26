@@ -3,8 +3,16 @@ use super::*;
 impl Planner {
     pub(super) fn welcome(&self, window: &Window, cx: &Context<Self>) -> Div {
         let compact = crate::design::compact(window);
-        let connect = action("welcome-connect", "Connect Fidelity", cx)
-            .on_click(cx.listener(|this, _, _, cx| this.browse(cx)));
+        let connect = action(
+            "welcome-connect",
+            if self.suggestions().next().is_some() {
+                "Review accounts"
+            } else {
+                "Connect Fidelity"
+            },
+            cx,
+        )
+        .on_click(cx.listener(|this, _, _, cx| this.browse(cx)));
         let manual = Button::new("welcome-manual")
             .icon(IconName::Plus)
             .label("Add manually")

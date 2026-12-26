@@ -10,6 +10,7 @@ fn date() -> CalendarDate {
 fn snapshot(balance: f64) -> AccountReport {
     AccountReport {
         available: vec![RemoteAccount {
+            raw_type: Some("401(k)".into()),
             fingerprint: Some("demo".into()),
             id: "retirement".into(),
             name: "Workplace plan".into(),
@@ -64,6 +65,8 @@ pub fn run() -> gpui_kit::Result<()> {
         ("rule", Some("add-rule")),
         ("fidelity", Some("editor-cancel")),
         ("import", None),
+        ("customize", Some("customize-retirement")),
+        ("manual", Some("editor-cancel")),
     ] {
         cx.update_window(handle.into(), |_, window, cx| {
             window.render_frame(cx);
@@ -81,7 +84,18 @@ pub fn run() -> gpui_kit::Result<()> {
                     p.demo(cx);
                     p.browse(cx);
                 }),
-                "import" => app.update(cx, |p, cx| p.received(snapshot(88_123.45), cx)),
+                "import" => app.update(cx, |p, cx| {
+                    let mut report = snapshot(88_123.45);
+                    report.available.push(RemoteAccount {
+                        id: "ira".into(),
+                        name: "Roth IRA".into(),
+                        raw_type: None,
+                        fingerprint: Some("demo-ira".into()),
+                        ..snapshot(21_320.).available.remove(0)
+                    });
+                    p.received(report, cx);
+                }),
+                "manual" => window.click("add-account", cx),
                 _ => {}
             }
             window.render_frame(cx);

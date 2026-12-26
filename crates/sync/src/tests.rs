@@ -185,6 +185,7 @@ fn signs_the_personal_requests_and_keeps_the_actual_local_fetch_date() {
     assert_eq!(
         accounts,
         [RemoteAccount {
+            raw_type: Some("Retirement".into()),
             fingerprint: None,
             id: ID.to_owned(),
             name: "Roth IRA ••••8443".to_owned(),
@@ -194,6 +195,25 @@ fn signs_the_personal_requests_and_keeps_the_actual_local_fetch_date() {
             received_at: "2024-05-06T02:30:00.123456Z".to_owned()
         }]
     );
+}
+
+#[test]
+fn account_type_is_optional_and_independent_of_the_display_name() {
+    let mut unnamed_type = investment(ID);
+    unnamed_type.as_object_mut().unwrap().remove("raw_type");
+    let mut nickname = investment(SECOND);
+    nickname["display_name"] = json!("Long term");
+    nickname["raw_type"] = json!("401(k)");
+    let result = report(vec![
+        ok(active()),
+        ok(json!({"results":[unnamed_type, nickname]})),
+        ok(balance(ID)),
+        ok(balance(SECOND)),
+    ])
+    .unwrap();
+    assert_eq!(result.available[0].raw_type, None);
+    assert_eq!(result.available[1].raw_type.as_deref(), Some("401(k)"));
+    assert_eq!(result.available[1].name, "Long term ••••8443");
 }
 
 #[test]
@@ -342,6 +362,52 @@ fn one_failed_balance_does_not_discard_other_accounts_or_create_false_zeros() {
 }
 
 #[test]
+fn zero_balance_is_valid_with_open_or_null_account_status() {
+    for status in [json!("open"), Value::Null] {
+        let mut account = investment(ID);
+        account["status"] = status;
+        let mut zero = balance(ID);
+        zero["net_value"]["amount"] = json!("0.00");
+        let result = report(vec![
+            ok(active()),
+            ok(json!({"results":[account]})),
+            ok(zero),
+        ])
+        .unwrap();
+        assert!(result.unavailable.is_empty());
+        assert_eq!(result.available[0].balance, 0.0);
+    }
+}
+
+#[test]
+fn reports_the_provider_status_without_inferring_closure() {
+    for (status, message) in [
+        (
+            "closed",
+            "SnapTrade reports this Fidelity account as closed.",
+        ),
+        (
+            "archived",
+            "SnapTrade reports this Fidelity account as archived.",
+        ),
+        (
+            "unavailable",
+            "SnapTrade cannot access this Fidelity account. Check your Fidelity connection.",
+        ),
+        (
+            "unexpected",
+            "SnapTrade returned an unrecognized account status. Try refreshing accounts.",
+        ),
+    ] {
+        let mut account = investment(ID);
+        account["status"] = json!(status);
+        let result = report(vec![ok(active()), ok(json!({"results":[account]}))]).unwrap();
+        assert!(result.available.is_empty());
+        assert_eq!(result.unavailable[0].reason.to_string(), message);
+    }
+}
+
+#[test]
 fn never_refreshes_inactive_and_malformed_accounts() {
     let mut closed = investment(ID);
     closed["status"] = json!("closed");
@@ -354,7 +420,7 @@ fn never_refreshes_inactive_and_malformed_accounts() {
     ])
     .unwrap();
     assert_eq!(result.available[0].id, THIRD);
-    assert_eq!(result.unavailable[0].reason, Error::Inactive);
+    assert_eq!(result.unavailable[0].reason, Error::Closed);
     assert_eq!(result.unavailable[1].reason, Error::InvalidResponse);
 }
 

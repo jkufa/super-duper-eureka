@@ -8,9 +8,12 @@ A native macOS app for projecting savings across accounts. Compare returns, insp
 
 Open Retirement Planner and choose **Connect Fidelity**, **Add manually** or **Open example**. The example uses fictional accounts and discards edits when you exit.
 
+For a manual account, choose a preset such as **Roth IRA**, type your balance and press Return. You can enter a monthly contribution or override the plan return before saving.
+
 1. For Fidelity, create a [SnapTrade Personal API key](https://docs.snaptrade.com/docs/personal-api-key) with two-factor authentication enabled. Enter the client ID and consumer key in the app and choose **Verify and save key**. macOS Keychain stores the pair.
-2. If your accounts are already visible, skip sign-in. Otherwise choose **Connect Fidelity** and authorize read-only access in the browser. Return to the app and choose **Refresh accounts**.
-3. Choose **Add to plan** for each account or **Link existing** for a balance you entered manually. Select an account to add contributions and set its type. Use **Edit assumptions** to adjust salary, returns and the end date.
+2. If your accounts are already visible, skip sign-in. Otherwise choose **Connect Fidelity** and authorize read-only access in the browser. The app checks for accounts when you return. If discovery takes longer, it keeps checking for up to ten minutes.
+3. Review the suggested account types and balances. Choose **Add to plan** to use the plan return, or **Customize** to rename an account, change its type, set a return or enter a monthly contribution. **Add all** is available when the app can distinguish the accounts and there are no manual balances to match.
+4. For a balance you already entered manually, choose **Link existing** to keep your settings and avoid counting it twice. Select an account to edit its contribution schedule. Use **Edit assumptions** to adjust salary, returns and the end date.
 
 The app checks for new balances on launch, every six hours while open and on demand. [Fidelity data can lag by 24 hours](https://support.snaptrade.com/brokerages?p=ad8feaa69a1c83eca04301cfac6e5071&pm=s). NetBenefits requires a retail Fidelity account. Check the displayed fetch date. Linked balances assume deposits dated that day have posted. Use **Count separately** if they haven't.
 

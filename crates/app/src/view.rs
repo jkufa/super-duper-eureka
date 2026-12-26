@@ -117,6 +117,7 @@ fn navigation(id: &'static str, icon: IconName, text: &'static str, selected: bo
 
 impl Planner {
     fn sidebar(&self, cx: &Context<Self>) -> Div {
+        let ready = self.suggestions().count();
         let overview = self.selected.is_none() && !self.show_connections;
         col()
             .flex_none()
@@ -165,7 +166,19 @@ impl Planner {
                     .overflow_y_scroll()
                     .px(px(12.))
                     .gap(px(2.))
-                    .when(self.plan.accounts.is_empty(), |list| {
+                    .when(ready > 0 && !self.show_connections, |list| {
+                        list.child(
+                            Button::new("review-accounts")
+                                .w_full()
+                                .icon(IconName::Building2)
+                                .label(format!("{ready} ready from Fidelity"))
+                                .accessibility_label(format!(
+                                    "Review {ready} available Fidelity accounts"
+                                ))
+                                .on_click(cx.listener(|this, _, _, cx| this.browse(cx))),
+                        )
+                    })
+                    .when(self.plan.accounts.is_empty() && ready == 0, |list| {
                         list.child(muted().px(px(10.)).child("No accounts yet"))
                     })
                     .children(self.plan.accounts.iter().enumerate().map(|(i, a)| {

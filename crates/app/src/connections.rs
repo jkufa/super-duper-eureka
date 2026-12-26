@@ -1,14 +1,22 @@
 use std::time::{Duration, Instant};
 
-use gpui_kit::{Context, Entity, Task, Window, component::input::InputState, prelude::*};
+use gpui_kit::{
+    Context, Entity, Subscription, Task, Window, component::input::InputState, prelude::*,
+};
 use retirement_sync::{
-    AccountReport, Credentials, Error, Repair, account_report, delete_credentials,
+    AccountReport, Credentials, Error, RemoteAccount, Repair, account_report, delete_credentials,
     load_credentials, portal_url, save_credentials,
 };
 
 use crate::planner::Planner;
 
 const REFRESH_INTERVAL: Duration = Duration::from_secs(60 * 60 * 6);
+const PORTAL_TIMEOUT: Duration = Duration::from_secs(600);
+
+struct Portal {
+    started: Instant,
+    awaiting_return: bool,
+}
 
 pub struct Connections {
     pub client: Entity<InputState>,
@@ -22,7 +30,8 @@ pub struct Connections {
     pub mapping: Option<String>,
     next: Option<Instant>,
     pending: bool,
-    portal_started: Option<Instant>,
+    portal: Option<Portal>,
+    _activation: Subscription,
     pub writing_key: bool,
 }
 
@@ -44,9 +53,25 @@ impl Connections {
             mapping: None,
             next: None,
             pending: false,
-            portal_started: None,
+            portal: None,
+            _activation: cx.observe_window_activation(window, |planner, window, cx| {
+                if window.is_window_active()
+                    && planner.overlay.is_none()
+                    && planner.original.is_none()
+                    && planner.saving.is_none()
+                    && planner.connections.check_on_return()
+                {
+                    planner.start_sync(cx);
+                }
+            }),
             writing_key: false,
         }
+    }
+
+    fn check_on_return(&mut self) -> bool {
+        self.portal.as_mut().is_some_and(|portal| {
+            std::mem::take(&mut portal.awaiting_return) && portal.started.elapsed() < PORTAL_TIMEOUT
+        })
     }
 
     pub fn due(&self) -> bool {
@@ -208,7 +233,7 @@ impl Planner {
                 sync.report = AccountReport::default();
                 sync.mapping = None;
                 sync.pending = false;
-                sync.portal_started = None;
+                sync.portal = None;
                 if self.plan.accounts.iter().any(|a| a.link.is_some()) {
                     sync.warning = Some(
                         "Refresh paused. Enter your Personal key or unlink accounts to edit balances manually.".into(),
@@ -217,8 +242,12 @@ impl Planner {
             }
             Ok(Response::Portal(url)) => {
                 cx.open_url(&url);
-                sync.portal_started = Some(Instant::now());
-                sync.status = "Finish in your browser, then choose Refresh accounts.".into();
+                sync.portal = Some(Portal {
+                    started: Instant::now(),
+                    awaiting_return: true,
+                });
+                sync.status =
+                    "Finish in your browser. We’ll check for accounts when you return.".into();
                 sync.schedule(Duration::from_secs(60));
             }
             Ok(Response::Accounts(report)) => self.received(report, cx),
@@ -241,15 +270,16 @@ impl Planner {
             .iter()
             .any(|a| !sync.report.available.iter().any(|old| old.id == a.id))
             || sync
-                .portal_started
-                .is_some_and(|t| t.elapsed() >= Duration::from_secs(600))
+                .portal
+                .as_ref()
+                .is_some_and(|portal| portal.started.elapsed() >= PORTAL_TIMEOUT)
         {
-            sync.portal_started = None;
+            sync.portal = None;
         }
         sync.report = report;
         sync.pending = true;
         sync.schedule(REFRESH_INTERVAL);
-        sync.status = if sync.portal_started.is_some() {
+        sync.status = if sync.portal.is_some() {
             sync.schedule(Duration::from_secs(60));
             "Finish in your browser. Waiting for Fidelity accounts. You can also choose Refresh accounts.".into()
         } else if sync.report.available.is_empty() && sync.report.unavailable.is_empty() {
@@ -299,6 +329,58 @@ impl Planner {
             self.commit(next, cx);
         }
         cx.notify();
+    }
+
+    pub fn suggestions(&self) -> impl Iterator<Item = &RemoteAccount> {
+        self.connections
+            .report
+            .available
+            .iter()
+            .filter(|remote| self.original.is_none() && self.plan.linked(remote).is_none())
+    }
+
+    pub fn batch_size(&self) -> Option<usize> {
+        if self.plan.accounts.iter().any(|a| {
+            a.link
+                .as_ref()
+                .is_none_or(|link| link.fingerprint.is_none())
+        }) {
+            return None;
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        self.suggestions()
+            .try_fold(0, |count, remote| {
+                seen.insert(remote.fingerprint.as_ref()?)
+                    .then_some(count + 1)
+            })
+            .filter(|count| *count > 1)
+    }
+
+    pub fn add_all(&mut self, cx: &mut Context<Self>) {
+        if self.connections.request.is_some() || self.batch_size().is_none() {
+            return;
+        }
+        let mut next = self.plan.clone();
+        let result = self
+            .suggestions()
+            .try_for_each(|remote| next.attach(remote, None));
+        match result {
+            Ok(()) => self.commit(next, cx),
+            Err(error) => {
+                self.error = Some(error);
+                cx.notify();
+            }
+        }
+    }
+
+    pub fn customize(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if self.connections.request.is_some() {
+            return;
+        }
+        let remote = self.suggestions().find(|remote| remote.id == id).cloned();
+        if let Some(remote) = remote {
+            self.edit(crate::editor::Edit::Import(remote), window, cx);
+        }
     }
 
     pub fn attach(&mut self, remote_id: &str, local: Option<&str>, cx: &mut Context<Self>) {
@@ -366,11 +448,16 @@ mod tests {
         planner.update(cx, |app, cx| {
             app.finish_request(Ok(Response::RefreshFailed(Error::Network)), cx);
             assert!(app.connections.saved);
-            app.connections.portal_started = Some(Instant::now());
+            app.connections.portal = Some(Portal {
+                started: Instant::now(),
+                awaiting_return: true,
+            });
             app.received(AccountReport::default(), cx);
+            assert!(app.connections.check_on_return());
+            assert!(!app.connections.check_on_return());
             assert!(app.connections.status.contains("browser"));
             assert!(app.connections.next.unwrap() <= Instant::now() + Duration::from_secs(60));
-            app.connections.portal_started = None;
+            app.connections.portal = None;
             app.received(
                 AccountReport {
                     connected: true,

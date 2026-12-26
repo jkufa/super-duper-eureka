@@ -1,4 +1,5 @@
 use super::*;
+use crate::model::{category, suggested_kind};
 use gpui_kit::component::input::Input;
 use retirement_sync::RemoteAccount;
 
@@ -93,22 +94,68 @@ impl Planner {
                 format!("{} · {}", r.name, r.reason),
             )
         });
+        let linked = sync
+            .report
+            .available
+            .iter()
+            .filter(|r| self.plan.linked(r).is_some());
         let listing = card()
-            .child(row().justify_between().child(label().child("Fidelity accounts"))
-                .child(row().child(refresh).child(connect)))
+            .child(
+                row()
+                    .justify_between()
+                    .child(label().child("Fidelity accounts"))
+                    .child(row().child(refresh).child(connect)),
+            )
             .children(repairs)
-            .children(sync.report.available.iter().map(|r| self.remote(r, cx)))
-            .children(unavailable)
-            .child(information("link-instructions", concat!(
-                "Add each account once. If you already entered a balance manually, choose Link existing. ",
-                "You can set the account type and contributions on its account page."
-            )));
+            .when(self.suggestions().next().is_some(), |listing| {
+                listing.child(self.import_options(cx))
+            })
+            .children(self.suggestions().map(|r| self.remote(r, cx)))
+            .children(linked.map(|r| self.remote(r, cx)))
+            .children(unavailable);
         col().gap(px(15.)).child(listing).child(
             row()
                 .justify_between()
                 .child(muted().child("Personal key saved in macOS Keychain"))
                 .child(row().child(change).child(remove)),
         )
+    }
+
+    fn import_options(&self, cx: &Context<Self>) -> Div {
+        let rate = crate::forecast::percent(self.plan.interest.annual_rate);
+        let details = col()
+            .flex_1()
+            .min_w_0()
+            .child(label().child("Ready to add"))
+            .child(muted().child(format!(
+                "Plan return {rate} · Customize to add monthly contributions."
+            )));
+        let options =
+            row()
+                .justify_between()
+                .child(details)
+                .when_some(self.batch_size(), |row, count| {
+                    row.child(
+                        Button::new("import-all")
+                            .label(format!("Add all {count} accounts"))
+                            .flex_none()
+                            .disabled(self.connections.request.is_some())
+                            .on_click(cx.listener(|this, _, _, cx| this.add_all(cx))),
+                    )
+                });
+        col().child(options)
+            .when(self.plan.accounts.iter().any(|a| a.link.is_none()), |panel| {
+                panel.child(information(
+                    "link-instructions",
+                    "Already entered a balance? Link existing to keep its settings and contributions.",
+                ))
+            })
+            .when(self.connections.report.available.iter().any(|a| a.fingerprint.is_none()), |panel| {
+                panel.child(information(
+                    "check-duplicates",
+                    "Check for duplicates across logins. Fidelity didn’t identify every account uniquely.",
+                ))
+            })
     }
 
     fn key_form(&self, cx: &Context<Self>) -> Div {
@@ -178,6 +225,7 @@ impl Planner {
         );
         let id = remote.id.to_owned();
         let mapping = id.to_owned();
+
         let local = self.plan.linked(remote);
         let disabled = self.connections.request.is_some();
         col()
@@ -193,6 +241,12 @@ impl Planner {
                             .flex_1()
                             .min_w_0()
                             .child(label().truncate().child(remote.name.to_owned()))
+                            .when(local.is_none(), |details| {
+                                details.child(muted().child(format!(
+                                    "Suggested type · {}",
+                                    category(suggested_kind(remote))
+                                )))
+                            })
                             .child(muted().child(format!(
                                 "{}   ·   Fetched {}",
                                 money(remote.balance),
@@ -234,6 +288,7 @@ impl Planner {
                                     })),
                             )
                         } else {
+                            let customize = id.to_owned();
                             r.when(self.plan.accounts.iter().any(|a| a.link.is_none()), |r| {
                                 r.child(
                                     Button::new(SharedString::from(format!("map-{id}")))
@@ -248,6 +303,15 @@ impl Planner {
                                         })),
                                 )
                             })
+                            .child(
+                                Button::new(SharedString::from(format!("customize-{id}")))
+                                    .label("Customize")
+                                    .accessibility_label(format!("Customize {description}"))
+                                    .disabled(disabled)
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        this.customize(&customize, window, cx);
+                                    })),
+                            )
                             .child(
                                 action(
                                     SharedString::from(format!("import-{id}")),

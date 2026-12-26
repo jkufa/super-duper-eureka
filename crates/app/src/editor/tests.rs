@@ -481,3 +481,98 @@ fn switching_growth_units_preserves_separate_values(cx: &mut TestAppContext) {
     editor.click("rule-flat");
     assert_eq!(editor.find("rule-increase").value(), Some("100"));
 }
+
+#[gpui_kit::test]
+fn presets_fill_the_name_and_kind_then_select_the_balance(cx: &mut TestAppContext) {
+    for (preset, name, kind) in [
+        ("preset-401k", "401(k)", AccountKind::Pretax),
+        ("preset-roth", "Roth IRA", AccountKind::Roth),
+        ("preset-traditional", "Traditional IRA", AccountKind::Pretax),
+        ("preset-brokerage", "Brokerage", AccountKind::Taxable),
+        ("preset-hsa", "HSA", AccountKind::Other),
+    ] {
+        let mut editor = WindowTest::open(cx, Edit::Account(None), &Plan::empty(today()));
+        editor.click(preset);
+        assert_eq!(editor.find("account-name").value(), Some(name));
+        editor.cx.update(|window, cx| window.input("125.75", cx));
+        editor.press("enter");
+        let saved = editor.saved();
+        let account = &saved.accounts[0];
+        assert_eq!(account.kind, kind);
+        assert_eq!(account.balance, 125.75);
+        assert_eq!(account.balance_as_of, today().to_string());
+        assert_eq!(account.annual_rate, None);
+        assert!(account.contributions.is_empty());
+    }
+}
+
+#[gpui_kit::test]
+fn switching_presets_respects_custom_names_and_validates_monthly_deposits(cx: &mut TestAppContext) {
+    let mut editor = WindowTest::open(cx, Edit::Account(None), &Plan::empty(today()));
+    editor.click("preset-401k");
+    editor.click("preset-roth");
+    assert_eq!(editor.find("account-name").value(), Some("Roth IRA"));
+    editor.fill("account-name", "Family savings");
+    editor.click("preset-brokerage");
+    editor.fill("account-monthly", "-5");
+    editor.press("enter");
+    assert!(
+        editor
+            .find("editor-error")
+            .label()
+            .unwrap()
+            .contains("Monthly contribution")
+    );
+    editor.fill("account-monthly", "0");
+    editor.press("enter");
+    let plan = editor.saved();
+    assert_eq!(plan.accounts[0].name, "Family savings");
+    assert_eq!(plan.accounts[0].kind, AccountKind::Taxable);
+    assert!(plan.accounts[0].contributions.is_empty());
+}
+
+#[gpui_kit::test]
+fn monthly_deposits_do_not_backfill_an_old_manual_balance(cx: &mut TestAppContext) {
+    let mut editor = WindowTest::open(cx, Edit::Account(None), &Plan::empty(today()));
+    editor.click("preset-401k");
+    editor.fill("account-as-of", "2026-10-31");
+    editor.fill("account-monthly", "125.50");
+    editor.press("enter");
+    let plan = editor.saved();
+    let [rule] = plan.accounts[0].contributions.as_slice() else {
+        panic!("expected a single deposit rule")
+    };
+    assert_eq!(rule.amount, 125.50);
+    assert_eq!(rule.start_date, Some(today().to_string()));
+    assert_eq!(
+        rule.timing,
+        Timing::Monthly {
+            day: None,
+            placement: Some(Placement::End)
+        }
+    );
+}
+
+#[gpui_kit::test]
+fn an_already_linked_import_cannot_be_submitted(cx: &mut TestAppContext) {
+    let remote = retirement_sync::RemoteAccount {
+        fingerprint: Some("existing".into()),
+        id: "remote".into(),
+        name: "Work plan".into(),
+        raw_type: None,
+        institution: "Fidelity".into(),
+        balance: 100.,
+        as_of: today().to_string(),
+        received_at: "2026-12-13T00:00:00Z".into(),
+    };
+    let mut plan = Plan::empty(today());
+    plan.attach(&remote, None).unwrap();
+    let mut editor = WindowTest::open(cx, Edit::Import(remote), &plan);
+    editor.cx.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(window.find("editor-cancel").visible());
+        assert!(window.try_find("editor-save").is_none());
+    });
+    editor.press("enter");
+    assert!(editor.events.borrow().is_empty());
+}

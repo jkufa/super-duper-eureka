@@ -4,6 +4,7 @@ use retirement_core::scenario::{
     AccountKind, Compounding, ContributionType, GrowthCadence, GrowthKind, Placement, SalaryBasis,
     Scenario,
 };
+use retirement_sync::RemoteAccount;
 use serde::{Deserialize, Serialize};
 
 pub fn new_id() -> String {
@@ -179,21 +180,7 @@ impl Plan {
             balance_includes_deposits: false,
             annual_rate: None,
             link: None,
-            contributions: vec![Rule {
-                id: new_id(),
-                name: "Monthly deposit".into(),
-                enabled: true,
-                contribution_type: ContributionType::Flat,
-                amount,
-                salary_basis: None,
-                growth: None,
-                timing: Timing::Monthly {
-                    day: None,
-                    placement: Some(Placement::End),
-                },
-                start_date: None,
-                end_date: None,
-            }],
+            contributions: vec![Rule::monthly(amount, None)],
         })
         .collect();
         plan
@@ -207,7 +194,7 @@ impl Plan {
             .any(|f| !seen.insert(f))
     }
 
-    pub fn linked(&self, remote: &retirement_sync::RemoteAccount) -> Option<&Account> {
+    pub fn linked(&self, remote: &RemoteAccount) -> Option<&Account> {
         self.accounts
             .iter()
             .find(|a| a.remote_id() == Some(&remote.id))
@@ -217,11 +204,7 @@ impl Plan {
             })
     }
 
-    pub fn attach(
-        &mut self,
-        remote: &retirement_sync::RemoteAccount,
-        local: Option<&str>,
-    ) -> Result<(), String> {
+    pub fn attach(&mut self, remote: &RemoteAccount, local: Option<&str>) -> Result<(), String> {
         let previous = self.linked(remote);
         if let Some(account) = previous
             && (local != Some(&account.id) || account.remote_id() == Some(&remote.id))
@@ -253,7 +236,7 @@ impl Plan {
             self.accounts.push(Account {
                 id: new_id(),
                 name: remote.name.to_owned(),
-                kind: AccountKind::Other,
+                kind: suggested_kind(remote),
                 included: true,
                 balance: remote.balance,
                 balance_as_of: remote.as_of.to_owned(),
@@ -267,29 +250,12 @@ impl Plan {
     }
 
     /// Returns the number of linked accounts without a usable fresh snapshot.
-    pub fn refresh(&mut self, accounts: &[retirement_sync::RemoteAccount]) -> usize {
+    pub fn refresh(&mut self, accounts: &[RemoteAccount]) -> usize {
         let mut unavailable = 0;
-        for account in &mut self.accounts {
-            let Some(link) = &mut account.link else {
-                continue;
-            };
-            let Some(update) = accounts.iter().find(|a| a.id == link.remote_id) else {
+        for account in self.accounts.iter_mut().filter(|a| a.link.is_some()) {
+            if !account.refresh(accounts) {
                 unavailable += 1;
-                continue;
-            };
-            if !link.accepts(update, &account.balance_as_of) {
-                unavailable += 1;
-                continue;
             }
-            if link.fingerprint.is_none() {
-                link.fingerprint.clone_from(&update.fingerprint);
-            }
-            link.received_at.clone_from(&update.received_at);
-            if update.as_of != account.balance_as_of {
-                account.balance_includes_deposits = true;
-            }
-            account.balance = update.balance;
-            account.balance_as_of.clone_from(&update.as_of);
         }
         let mut included = std::collections::BTreeSet::new();
         for account in self.accounts.iter_mut().filter(|a| a.included) {
@@ -307,7 +273,7 @@ impl Plan {
 }
 
 impl Link {
-    fn accepts(&self, remote: &retirement_sync::RemoteAccount, date: &str) -> bool {
+    fn accepts(&self, remote: &RemoteAccount, date: &str) -> bool {
         let previous = self.received_at.parse::<jiff::Timestamp>();
         let next = remote.received_at.parse::<jiff::Timestamp>();
         matches!((previous, next), (Ok(a), Ok(b)) if b>=a)
@@ -317,6 +283,28 @@ impl Link {
 }
 
 impl Account {
+    pub fn refresh(&mut self, accounts: &[RemoteAccount]) -> bool {
+        let Some(link) = &mut self.link else {
+            return false;
+        };
+        let Some(update) = accounts.iter().find(|a| a.id == link.remote_id) else {
+            return false;
+        };
+        if !link.accepts(update, &self.balance_as_of) {
+            return false;
+        }
+        if link.fingerprint.is_none() {
+            link.fingerprint.clone_from(&update.fingerprint);
+        }
+        link.received_at.clone_from(&update.received_at);
+        if update.as_of != self.balance_as_of {
+            self.balance_includes_deposits = true;
+        }
+        self.balance = update.balance;
+        self.balance_as_of.clone_from(&update.as_of);
+        true
+    }
+
     fn fingerprint(&self) -> Option<&str> {
         self.link.as_ref()?.fingerprint.as_deref()
     }
@@ -326,16 +314,79 @@ impl Account {
     }
 
     pub fn category(&self) -> &'static str {
-        match self.kind {
-            AccountKind::Pretax => "Pre-tax",
-            AccountKind::Roth => "Roth",
-            AccountKind::Taxable => "Taxable",
-            AccountKind::Other => "Other",
-        }
+        category(self.kind)
+    }
+}
+
+pub fn category(kind: AccountKind) -> &'static str {
+    match kind {
+        AccountKind::Pretax => "Pre-tax",
+        AccountKind::Roth => "Roth",
+        AccountKind::Taxable => "Taxable",
+        AccountKind::Other => "Other",
+    }
+}
+
+pub fn suggested_kind(remote: &RemoteAccount) -> AccountKind {
+    let name = remote.label();
+    let description = format!("{} {name}", remote.raw_type.as_deref().unwrap_or_default());
+    let words: Vec<_> = description
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .map(str::to_ascii_lowercase)
+        .collect();
+    let has = |term: &str| words.iter().any(|word| word == term);
+    let phrase = |a: &str, b: &str| words.windows(2).any(|pair| pair == [a, b]);
+    if has("roth") {
+        AccountKind::Roth
+    } else if has("hsa") || has("529") || phrase("health", "savings") {
+        AccountKind::Other
+    } else if has("401k")
+        || phrase("401", "k")
+        || has("403b")
+        || phrase("403", "b")
+        || has("457b")
+        || phrase("457", "b")
+        || phrase("pre", "tax")
+        || has("pretax")
+        || (has("ira")
+            && ["traditional", "rollover", "sep", "simple"]
+                .iter()
+                .any(|term| has(term)))
+    {
+        AccountKind::Pretax
+    } else if !has("ira")
+        && !has("retirement")
+        && (phrase("cash", "management")
+            || ["taxable", "brokerage", "individual", "joint", "wros", "tod"]
+                .iter()
+                .any(|term| has(term)))
+    {
+        AccountKind::Taxable
+    } else {
+        AccountKind::Other
     }
 }
 
 impl Rule {
+    pub fn monthly(amount: f64, start: Option<CalendarDate>) -> Self {
+        Self {
+            id: new_id(),
+            name: "Monthly deposit".into(),
+            enabled: true,
+            contribution_type: ContributionType::Flat,
+            amount,
+            salary_basis: None,
+            growth: None,
+            timing: Timing::Monthly {
+                day: None,
+                placement: Some(Placement::End),
+            },
+            start_date: start.map(|day| day.to_string()),
+            end_date: None,
+        }
+    }
+
     pub fn description(&self) -> String {
         let amount = match self.contribution_type {
             ContributionType::Flat => format!("${:.2}", self.amount),
@@ -364,7 +415,6 @@ impl Rule {
 mod tests {
     use super::*;
     use retirement_core::project::project_scenario;
-    use retirement_sync::RemoteAccount;
 
     #[test]
     fn link_and_refresh_preserve_user_rules_and_reject_stale_or_duplicate_snapshots() {
@@ -372,6 +422,7 @@ mod tests {
         let mut plan = Plan::example(today);
         let manual = plan.accounts[0].clone();
         let mut remote = RemoteAccount {
+            raw_type: None,
             fingerprint: Some("stable".into()),
             id: "remote".into(),
             name: "Fidelity".into(),

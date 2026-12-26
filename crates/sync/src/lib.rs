@@ -54,8 +54,14 @@ pub enum Error {
     InvalidPortal,
     #[error("Fidelity access expired. Reconnect Fidelity to resume updates.")]
     Disabled,
-    #[error("The Fidelity account is no longer open or available.")]
-    Inactive,
+    #[error("SnapTrade reports this Fidelity account as closed.")]
+    Closed,
+    #[error("SnapTrade reports this Fidelity account as archived.")]
+    Archived,
+    #[error("SnapTrade cannot access this Fidelity account. Check your Fidelity connection.")]
+    Unavailable,
+    #[error("SnapTrade returned an unrecognized account status. Try refreshing accounts.")]
+    UnknownStatus,
     #[error("Fidelity has not reported a usable net value for this account.")]
     InvalidBalance,
     #[error("Only balances reported in USD can be imported.")]

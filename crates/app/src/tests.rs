@@ -10,6 +10,7 @@ fn date() -> CalendarDate {
 fn snapshot(balance: f64) -> AccountReport {
     AccountReport {
         available: vec![RemoteAccount {
+            raw_type: None,
             fingerprint: Some("demo".into()),
             id: "retirement".into(),
             name: "Workplace plan".into(),
@@ -86,7 +87,8 @@ fn imported_balances_survive_partial_refresh_and_deferred_edits(cx: &mut TestApp
         assert!(window.find("done").bounds().top() >= px(0.));
         window.click("import-retirement", cx);
         assert_eq!(app.read(cx).plan.accounts.len(), 1);
-        window.click("view-retirement", cx);
+        window.render_frame(cx);
+        assert!(window.find("forecast-total").visible());
         window.click("edit-account", cx);
         app.update(cx, |app, cx| app.received(snapshot(13_000.), cx));
         assert_eq!(app.read(cx).current().unwrap().balance, 12_000.);
@@ -342,5 +344,242 @@ fn escape_returns_keyboard_focus_to_the_editor_trigger(cx: &mut TestAppContext) 
         assert_eq!(window.find("welcome-manual").focused(), Some(true));
         window.press("tab", cx);
         assert_eq!(window.find("example").focused(), Some(true));
+    });
+}
+
+#[test]
+fn suggested_types_use_provider_details_and_whole_words_without_the_mask() {
+    use retirement_core::scenario::AccountKind::{Other, Pretax, Roth, Taxable};
+    let mut remote = snapshot(0.).available.remove(0);
+    for (name, raw, kind) in [
+        ("Workplace plan", Some("401(k)"), Pretax),
+        ("Roth 401K", Some("401(k)"), Roth),
+        ("Retirement", Some("ROTH_IRA"), Roth),
+        ("403(b) plan", None, Pretax),
+        ("Employer 457B", None, Pretax),
+        ("Fidelity Rollover IRA", None, Pretax),
+        ("Traditional IRA", Some("Brokerage"), Pretax),
+        ("Individual brokerage", None, Taxable),
+        ("Individual - TOD", None, Taxable),
+        ("Individual", None, Taxable),
+        ("Joint WROS", None, Taxable),
+        ("Individual retirement account", None, Other),
+        ("Individual 401(k)", None, Pretax),
+        ("Savings", Some("Cash Management"), Taxable),
+        ("HSA", Some("Brokerage"), Other),
+        ("Growth fund ••••ROTH", None, Other),
+        ("IRA", None, Other),
+        ("Investment account", None, Other),
+    ] {
+        remote.name = name.into();
+        remote.raw_type = raw.map(str::to_owned);
+        let mut plan = crate::model::Plan::empty(date());
+        plan.attach(&remote, None).unwrap();
+        assert_eq!(plan.accounts[0].kind, kind, "{name}");
+        assert_eq!(plan.accounts[0].name, name);
+        assert_eq!(plan.accounts[0].balance, 0.);
+        assert!(plan.accounts[0].contributions.is_empty());
+        assert_eq!(plan.accounts[0].annual_rate, None);
+    }
+}
+
+#[gpui_kit::test]
+fn customize_reviews_the_snapshot_before_creating_one_link_and_one_rule(cx: &mut TestAppContext) {
+    use retirement_core::scenario::{AccountKind, ContributionType, Placement};
+    cx.update(crate::design::init);
+    let mut app = None;
+    let (_, cx) = cx.add_window_view(|window, cx| {
+        let planner = cx.new(|cx| Planner::new(date(), window, cx));
+        app = Some(planner.clone());
+        Root::new(planner, window, cx)
+    });
+    let app = app.unwrap();
+    cx.simulate_resize(size(px(1000.), px(650.)));
+    cx.update(|window, cx| {
+        let mut report = snapshot(12_000.25);
+        report.available[0].raw_type = Some("401(k)".into());
+        app.update(cx, |app, cx| app.received(report, cx));
+        window.render_frame(cx);
+        assert!(window.find("review-accounts").visible());
+        window.click("review-accounts", cx);
+        window.click("customize-retirement", cx);
+        assert_eq!(window.find("account-name").value(), Some("Workplace plan"));
+        assert_eq!(window.find("account-balance").value(), Some("12000.25"));
+        assert_eq!(window.find("account-as-of").value(), Some("2026-12-12"));
+        assert!(window.try_find("preset-roth").is_none());
+        window.input("250.50", cx);
+        assert_eq!(window.find("account-monthly").value(), Some("250.50"));
+        window.click("editor-cancel", cx);
+    });
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(app.read(cx).overlay.is_none());
+        assert!(app.read(cx).plan.accounts.is_empty());
+        window.click("customize-retirement", cx);
+        assert_eq!(window.find("account-monthly").value(), Some(""));
+        window.input("275.50", cx);
+        window.click("account-roth", cx);
+        window.click("account-name", cx);
+        window.press("cmd-a", cx);
+        window.input("Work savings", cx);
+        window.click("account-rate", cx);
+        window.input("5.5", cx);
+        window.click("editor-save", cx);
+    });
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(window.find("forecast-total").visible());
+        assert!(window.try_find("review-accounts").is_none());
+        let account = app.read(cx).current().unwrap();
+        assert_eq!(account.kind, AccountKind::Roth);
+        assert_eq!(account.name, "Work savings");
+        assert_eq!(account.balance, 12_000.25);
+        assert_eq!(account.annual_rate, Some(0.055));
+        assert!(account.balance_includes_deposits);
+        assert_eq!(account.remote_id(), Some("retirement"));
+        let [rule] = account.contributions.as_slice() else {
+            panic!("expected one monthly deposit")
+        };
+        assert_eq!(rule.amount, 275.50);
+        assert_eq!(rule.start_date, Some(date().to_string()));
+        assert_eq!(rule.contribution_type, ContributionType::Flat);
+        assert_eq!(
+            rule.timing,
+            crate::model::Timing::Monthly {
+                day: None,
+                placement: Some(Placement::End)
+            }
+        );
+        assert!(rule.enabled);
+        let original = account.clone();
+        app.update(cx, |app, cx| app.received(snapshot(13_000.), cx));
+        assert_eq!(
+            app.read(cx).current().unwrap(),
+            &crate::model::Account {
+                balance: 13_000.,
+                ..original
+            }
+        );
+        window.click("fidelity", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("customize-retirement").is_none());
+        assert!(window.find("view-retirement").visible());
+    });
+}
+
+#[gpui_kit::test]
+fn batch_import_skips_linked_accounts_and_requires_resolving_duplicates(cx: &mut TestAppContext) {
+    cx.update(crate::design::init);
+    let mut app = None;
+    let (_, cx) = cx.add_window_view(|window, cx| {
+        let planner = cx.new(|cx| Planner::new(date(), window, cx));
+        app = Some(planner.clone());
+        Root::new(planner, window, cx)
+    });
+    let app = app.unwrap();
+    cx.simulate_resize(size(px(1000.), px(650.)));
+    cx.update(|window, cx| {
+        let mut report = snapshot(100.);
+        let mut second = snapshot(0.).available.remove(0);
+        second.id = "second".into();
+        report.available.push(second);
+        app.update(cx, |app, cx| {
+            app.browse(cx);
+            app.received(report.clone(), cx);
+            assert_eq!(app.batch_size(), None);
+            app.add_all(cx);
+            assert!(app.plan.accounts.is_empty());
+            report.available[1].fingerprint = None;
+            app.received(report.clone(), cx);
+            assert_eq!(app.batch_size(), None);
+            report.available[1].fingerprint = Some("second".into());
+            app.plan = crate::model::Plan::example(date());
+            app.received(report.clone(), cx);
+            assert_eq!(app.batch_size(), None);
+            app.plan = crate::model::Plan::empty(date());
+            let mut linked = snapshot(50.).available.remove(0);
+            linked.id = "previous".into();
+            linked.fingerprint = None;
+            app.plan.attach(&linked, None).unwrap();
+            assert_eq!(app.batch_size(), None);
+            linked.fingerprint = Some("previous".into());
+            report.available.push(linked);
+            report
+                .unavailable
+                .push(retirement_sync::UnavailableAccount {
+                    id: "unavailable".into(),
+                    name: "Old plan".into(),
+                    institution: "Fidelity".into(),
+                    reason: retirement_sync::Error::InvalidBalance,
+                });
+            app.received(report, cx);
+            assert_eq!(app.batch_size(), Some(2));
+        });
+        window.render_frame(cx);
+        let bounds = window.find("import-all").bounds();
+        assert!(bounds.right() <= px(1000.));
+        window.click("import-all", cx);
+        window.render_frame(cx);
+        assert!(window.find("forecast-total").visible());
+        assert!(app.read(cx).selected.is_none());
+        assert_eq!(app.read(cx).plan.accounts.len(), 3);
+        assert_eq!(app.read(cx).suggestions().count(), 0);
+        window.click("fidelity", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("import-all").is_none());
+        app.update(cx, Planner::add_all);
+        assert_eq!(app.read(cx).plan.accounts.len(), 3);
+    });
+}
+
+#[gpui_kit::test]
+fn an_updated_balance_keeps_the_pending_import_edits(cx: &mut TestAppContext) {
+    cx.update(crate::design::init);
+    let mut app = None;
+    let (_, cx) = cx.add_window_view(|window, cx| {
+        let planner = cx.new(|cx| Planner::new(date(), window, cx));
+        app = Some(planner.clone());
+        Root::new(planner, window, cx)
+    });
+    let app = app.unwrap();
+    cx.update(|window, cx| {
+        app.update(cx, |app, cx| {
+            app.browse(cx);
+            app.received(snapshot(100.), cx);
+        });
+        window.render_frame(cx);
+        window.click("customize-retirement", cx);
+        window.input("250", cx);
+        app.update(cx, |app, cx| app.received(snapshot(200.), cx));
+        window.click("editor-save", cx);
+    });
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        let account = app.read(cx).current().unwrap();
+        assert_eq!(account.balance, 200.);
+        assert_eq!(account.contributions[0].amount, 250.);
+        assert!(window.find("forecast-total").visible());
+    });
+}
+
+#[gpui_kit::test]
+fn individual_imports_stay_on_fidelity_until_the_last_suggestion(cx: &mut TestAppContext) {
+    cx.update(crate::design::init);
+    let (app, cx) = cx.add_window_view(|window, cx| Planner::new(date(), window, cx));
+    app.update(cx, |app, cx| {
+        let mut report = snapshot(500.);
+        let mut second = snapshot(700.).available.remove(0);
+        second.id = "second".into();
+        second.fingerprint = Some("second".into());
+        report.available.push(second);
+        app.browse(cx);
+        app.received(report, cx);
+        app.attach("retirement", None, cx);
+        assert!(app.show_connections);
+        assert_eq!(app.suggestions().count(), 1);
+        assert_eq!(app.batch_size(), None);
+        app.attach("second", None, cx);
+        assert!(!app.show_connections);
+        assert_eq!(app.current().unwrap().balance, 700.);
     });
 }

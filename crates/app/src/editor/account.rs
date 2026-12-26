@@ -1,4 +1,4 @@
-use gpui_kit::component::switch::Switch;
+use gpui_kit::component::{Sizable, button::Button, switch::Switch};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Window, div, px, rgb};
 use retirement_core::date::CalendarDate;
@@ -8,11 +8,21 @@ use super::controls::{
     ACCENT, DATE, Field, MUTED, Problem, Unit, hint, labelled, percent, row, segments,
 };
 use super::{Editor, Form, Rows};
-use crate::model::{Account, Plan, new_id};
+use crate::model::{Account, Plan, Rule, new_id};
+
+const PRESETS: [(&str, &str, AccountKind); 5] = [
+    ("preset-401k", "401(k)", AccountKind::Pretax),
+    ("preset-roth", "Roth IRA", AccountKind::Roth),
+    ("preset-traditional", "Traditional IRA", AccountKind::Pretax),
+    ("preset-brokerage", "Brokerage", AccountKind::Taxable),
+    ("preset-hsa", "HSA", AccountKind::Other),
+];
 
 pub(super) struct AccountForm {
-    pub id: Option<String>,
-    pub name: Field,
+    id: Option<String>,
+    monthly: Option<Field>,
+    preset_name: Option<&'static str>,
+    name: Field,
     pub linked: bool,
     kind: AccountKind,
     balance: Field,
@@ -23,19 +33,18 @@ pub(super) struct AccountForm {
 
 impl AccountForm {
     pub fn new(
-        id: Option<String>,
+        account: Option<&Account>,
         plan: &Plan,
+        creating: bool,
         today: CalendarDate,
         window: &mut Window,
         cx: &mut Context<Editor>,
-    ) -> Option<Self> {
-        let account = match &id {
-            Some(id) => Some(plan.accounts.iter().find(|account| account.id == *id)?),
-            None => None,
-        };
+    ) -> Self {
         let inherited = format!("Use plan ({}%)", percent(plan.interest.annual_rate));
-        Some(Self {
-            id,
+        Self {
+            id: account.map(|a| a.id.to_owned()),
+            preset_name: None,
+            monthly: creating.then(|| Field::new("account-monthly", "", "0", window, cx)),
             name: Field::new(
                 "account-name",
                 account.map(|a| a.name.to_owned()).unwrap_or_default(),
@@ -70,7 +79,21 @@ impl AccountForm {
                 cx,
             ),
             included: account.is_none_or(|a| a.included),
-        })
+        }
+    }
+
+    pub fn creating(&self) -> bool {
+        self.monthly.is_some()
+    }
+
+    pub fn focus(&self, window: &mut Window, cx: &mut App) {
+        if self.linked
+            && let Some(monthly) = &self.monthly
+        {
+            monthly.focus(window, cx);
+        } else {
+            self.name.focus(window, cx);
+        }
     }
 
     pub fn apply(&self, plan: &mut Plan, today: CalendarDate, cx: &App) -> Result<(), Problem> {
@@ -110,6 +133,14 @@ impl AccountForm {
             }
             Some(rate)
         };
+        let monthly = self
+            .monthly
+            .as_ref()
+            .filter(|field| !field.text(cx).is_empty())
+            .map(|field| field.amount("Monthly contribution", Unit::Dollars, cx))
+            .transpose()?
+            .filter(|amount| *amount > 0.)
+            .map(|amount| Rule::monthly(amount, Some(today)));
         match target {
             Some(account) => {
                 account.name = name;
@@ -121,6 +152,7 @@ impl AccountForm {
                 account.balance = balance;
                 account.balance_as_of = balance_as_of;
                 account.annual_rate = annual_rate;
+                account.contributions.extend(monthly);
             }
             None => plan.accounts.push(Account {
                 balance_includes_deposits: false,
@@ -131,11 +163,32 @@ impl AccountForm {
                 balance,
                 balance_as_of,
                 annual_rate,
-                contributions: vec![],
+                contributions: monthly.into_iter().collect(),
                 link: None,
             }),
         }
         Ok(())
+    }
+
+    fn presets(&self, cx: &Context<Editor>) -> gpui_kit::Div {
+        row().gap(px(6.)).children(PRESETS.map(|(id, name, kind)| {
+            Button::new(id)
+                .small()
+                .label(name)
+                .accessibility_label(format!("Use {name} preset"))
+                .on_click(cx.listener(move |editor, _, window, cx| {
+                    if let Form::Account(fields) = &mut editor.form {
+                        let current = fields.name.text(cx);
+                        if current.is_empty() || fields.preset_name == Some(&current) {
+                            fields.name.set(name.into(), window, cx);
+                            fields.preset_name = Some(name);
+                        }
+                        fields.kind = kind;
+                        fields.balance.focus(window, cx);
+                        editor.changed(cx);
+                    }
+                }))
+        }))
     }
 
     pub fn rows(&self, invalid: Option<&str>, cx: &Context<Editor>) -> Rows {
@@ -175,22 +228,44 @@ impl AccountForm {
                 .child(self.balance.render("Balance", Unit::Dollars, invalid))
                 .child(self.as_of.render("As of", Unit::Plain, invalid))
         };
-        let mut rows = vec![
+        let mut rows = Vec::new();
+        if self.id.is_none() {
+            rows.push(("presets", self.presets(cx)));
+        }
+        rows.extend([
             (
                 "name",
                 row().child(self.name.render("Account name", Unit::Plain, invalid)),
             ),
             ("kind", row().child(kind)),
             ("balance", balance),
-        ];
-        if self.linked {
+        ]);
+        if self.linked && self.monthly.is_none() {
             rows.push((
                 "sync-note",
                 hint("Sync this account to update its balance and date."),
             ));
         }
-        rows.extend([
-            (
+        if let Some(monthly) = &self.monthly {
+            rows.push((
+                "projection",
+                row()
+                    .child(monthly.render(
+                        "Monthly contribution (optional)",
+                        Unit::Dollars,
+                        invalid,
+                    ))
+                    .child(
+                        self.rate
+                            .render("Annual return (optional)", Unit::Percent, invalid),
+                    ),
+            ));
+            rows.push((
+                "schedule",
+                hint("Month-end deposits start this month. Leave the return blank to use the plan rate."),
+            ));
+        } else {
+            rows.push((
                 "return",
                 row()
                     .items_center()
@@ -204,28 +279,28 @@ impl AccountForm {
                             .pt(px(20.))
                             .child(hint("Leave blank to follow the plan’s default return.")),
                     ),
-            ),
-            (
-                "included",
-                row()
-                    .items_center()
-                    .justify_between()
-                    .mt(px(6.))
-                    .child("Include in plan totals")
-                    .child(
-                        Switch::new("account-included")
-                            .accessibility_label("Include in plan totals")
-                            .color(rgb(ACCENT))
-                            .checked(self.included)
-                            .on_change(cx.listener(|editor, value: &bool, _, cx| {
-                                if let Form::Account(fields) = &mut editor.form {
-                                    fields.included = *value;
-                                    editor.changed(cx);
-                                }
-                            })),
-                    ),
-            ),
-        ]);
+            ));
+        }
+        rows.push((
+            "included",
+            row()
+                .items_center()
+                .justify_between()
+                .mt(px(6.))
+                .child("Include in plan totals")
+                .child(
+                    Switch::new("account-included")
+                        .accessibility_label("Include in plan totals")
+                        .color(rgb(ACCENT))
+                        .checked(self.included)
+                        .on_change(cx.listener(|editor, value: &bool, _, cx| {
+                            if let Form::Account(fields) = &mut editor.form {
+                                fields.included = *value;
+                                editor.changed(cx);
+                            }
+                        })),
+                ),
+        ));
         rows
     }
 }

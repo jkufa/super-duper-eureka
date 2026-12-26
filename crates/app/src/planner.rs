@@ -244,8 +244,9 @@ impl Planner {
             return;
         }
         self.remember_focus(window, cx);
+        let importing = matches!(edit, Edit::Import(_));
         let panel = cx.new(|cx| Editor::new(edit, &self.plan, self.date, window, cx));
-        let subscription = cx.subscribe(&panel, |this, _, event, cx| {
+        let subscription = cx.subscribe(&panel, move |this, _, event, cx| {
             if this.saving.is_some() {
                 return;
             }
@@ -256,7 +257,17 @@ impl Planner {
                     this.apply_pending(cx);
                     cx.notify();
                 }
-                EditorEvent::Save(plan) => this.commit(plan.as_ref().clone(), cx),
+                EditorEvent::Save(plan) => {
+                    let mut next = plan.as_ref().clone();
+                    if importing && !next.accounts.last_mut().is_some_and(|account| {
+                        account.refresh(&this.connections.report.available)
+                    }) {
+                        this.error = Some("This Fidelity balance is no longer available. Cancel and refresh accounts.".into());
+                        cx.notify();
+                        return;
+                    }
+                    this.commit(next, cx);
+                }
             }
         });
         self.error = None;
@@ -307,15 +318,28 @@ impl Planner {
         if self.saving.is_some() {
             return;
         }
-        let added = next
+        let mut added = next
             .accounts
             .iter()
-            .find(|a| !self.plan.accounts.iter().any(|old| old.id == a.id));
-        let selected = added.map(|a| a.id.to_owned()).or_else(|| {
-            self.selected
+            .filter(|a| !self.plan.accounts.iter().any(|old| old.id == a.id));
+        let first = added.next();
+        let selected = match first {
+            Some(_) if added.next().is_some() => None,
+            Some(account) => Some(account.id.to_owned()),
+            None => self
+                .selected
                 .as_ref()
                 .filter(|id| next.accounts.iter().any(|a| a.id == **id))
-                .cloned()
+                .cloned(),
+        };
+        let open_projection = first.is_some_and(|a| {
+            a.link.is_none()
+                || self
+                    .connections
+                    .report
+                    .available
+                    .iter()
+                    .all(|remote| next.linked(remote).is_some())
         });
         let forecast = match self.project(&next, selected.as_deref(), cx) {
             Ok(view) => view,
@@ -329,7 +353,10 @@ impl Planner {
         let apply = move |this: &mut Self, plan: Plan, cx: &mut Context<Self>| {
             this.error = None;
             this.overlay = None;
-            if selected != this.selected {
+            if open_projection {
+                this.show_connections = false;
+            }
+            if open_projection || (!this.show_connections && selected != this.selected) {
                 this.scroll.set_offset(Default::default());
             }
             this.selected = selected;
@@ -416,6 +443,7 @@ mod tests {
         planner.update(cx, |app, cx| {
             app.store = Some(Arc::clone(&store));
             let mut account = RemoteAccount {
+                raw_type: None,
                 id: "work".into(),
                 name: "Work".into(),
                 institution: "Fidelity".into(),

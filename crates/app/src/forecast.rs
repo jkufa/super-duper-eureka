@@ -59,7 +59,7 @@ fn amount_text(value: f64) -> String {
     }
 }
 
-fn percent(rate: f64) -> String {
+pub fn percent(rate: f64) -> String {
     let value = 100. * rate;
     if !value.is_finite() {
         return format!("{rate:.2e}×");
