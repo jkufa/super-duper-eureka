@@ -1,12 +1,12 @@
 use gpui_kit::component::{button::Button, switch::Switch};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, Div, Focusable, Role, TestSupportExt, Window, div, px, rgb};
+use gpui_kit::{App, Context, Div, Role, TestSupportExt, Window, div, px, rgb};
 use retirement_core::date::CalendarDate;
 use retirement_core::scenario::{
     ContributionType, Frequency, GrowthCadence, GrowthKind, Placement, Salary, SalaryBasis,
 };
 
-use super::controls::{ACCENT, Choice, DATE, Field, Picker, Problem, Unit, hint, row, segments};
+use super::controls::{ACCENT, DATE, Field, MonthPicker, Problem, Unit, hint, row, segments};
 use super::{Editor, Form, Rows};
 use crate::amounts::Amounts;
 use crate::model::{Growth, Plan, Rule, Timing, basis_label, new_id};
@@ -31,7 +31,7 @@ pub(super) struct RuleForm {
     saved_basis: Option<(Frequency, Option<SalaryBasis>)>,
     frequency: Frequency,
     on: Field,
-    month: Picker<u8>,
+    month: MonthPicker,
     deposit: DepositDay,
     day: Field,
     start: Field,
@@ -41,23 +41,6 @@ pub(super) struct RuleForm {
     points_growth: Field,
     percent_growth: Field,
     cadence: GrowthCadence,
-}
-
-fn months() -> Vec<Choice<u8>> {
-    vec![
-        Choice(1, "January"),
-        Choice(2, "February"),
-        Choice(3, "March"),
-        Choice(4, "April"),
-        Choice(5, "May"),
-        Choice(6, "June"),
-        Choice(7, "July"),
-        Choice(8, "August"),
-        Choice(9, "September"),
-        Choice(10, "October"),
-        Choice(11, "November"),
-        Choice(12, "December"),
-    ]
 }
 
 impl RuleForm {
@@ -148,7 +131,7 @@ impl RuleForm {
             saved_basis,
             frequency,
             on: Field::new("rule-on", on, DATE, window, cx),
-            month: Picker::new(month, months(), window, cx),
+            month: MonthPicker::new(month, window, cx),
             deposit,
             day: Field::new(
                 "rule-day",
@@ -200,7 +183,7 @@ impl RuleForm {
                 | Frequency::Biweekly
                 | Frequency::Semimonthly
                 | Frequency::Monthly => self.start.focus(window, cx),
-                Frequency::Annual => self.month.state.focus_handle(cx).focus(window, cx),
+                Frequency::Annual => self.month.focus(window, cx),
             }
         }
         self.frequency = frequency;

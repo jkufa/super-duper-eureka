@@ -7,7 +7,10 @@ use gpui_kit::component::{
     select::{Select, SelectEvent, SelectState},
 };
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, Div, Entity, FontWeight, SharedString, Window, div, px, rgb};
+use gpui_kit::{
+    App, Context, Div, Entity, Focusable, FontWeight, IntoElement, RenderOnce, SharedString,
+    Subscription, Window, div, px, rgb,
+};
 use retirement_core::date::CalendarDate;
 
 use super::Editor;
@@ -24,7 +27,7 @@ pub(super) enum Unit {
 }
 
 pub(super) struct Problem {
-    pub field: Option<Field>,
+    pub field: Option<Target>,
     pub message: String,
 }
 
@@ -41,11 +44,57 @@ impl Problem {
     }
 }
 
+/// The input a problem points at.
 #[derive(Clone)]
-pub(super) struct Field {
+pub(super) struct Target {
     pub id: &'static str,
     state: Entity<InputState>,
-    concealed: Option<String>,
+}
+
+impl Target {
+    pub fn focus(&self, window: &mut Window, cx: &mut App) {
+        self.state.update(cx, |input, cx| {
+            input.focus(window, cx);
+            input.select_all(window, cx);
+        });
+    }
+}
+
+enum Privacy {
+    Shown,
+    /// The saved amount. The input only ever holds the placeholder dots.
+    Saved(String),
+    /// The input holds what was typed. The cover stands in for it while it isn't focused.
+    Typed {
+        blank: &'static str,
+        cover: Entity<InputState>,
+        _reveal: Subscription,
+    },
+}
+
+pub(super) struct Field {
+    target: Target,
+    privacy: Privacy,
+    _changes: Subscription,
+}
+
+#[derive(IntoElement)]
+struct Covered {
+    state: Entity<InputState>,
+    blank: &'static str,
+    input: Input,
+    cover: Input,
+}
+
+impl RenderOnce for Covered {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let state = self.state.read(cx);
+        if state.focus_handle(cx).is_focused(window) || state.value() == self.blank {
+            self.input
+        } else {
+            self.cover
+        }
+    }
 }
 
 impl Field {
@@ -61,16 +110,15 @@ impl Field {
                 .default_value(value)
                 .placeholder(hint)
         });
-        cx.subscribe(&state, |editor, _, event, cx| {
+        let changes = cx.subscribe(&state, |editor, _, event, cx| {
             if matches!(event, InputEvent::Change) {
                 editor.changed(cx);
             }
-        })
-        .detach();
+        });
         Self {
-            id,
-            state,
-            concealed: None,
+            target: Target { id, state },
+            privacy: Privacy::Shown,
+            _changes: changes,
         }
     }
 
@@ -83,39 +131,58 @@ impl Field {
     ) -> Self {
         match (saved, Amounts::of(cx)) {
             (Some(amount), Amounts::Hidden) => Self {
-                concealed: Some(amount.to_string()),
+                privacy: Privacy::Saved(amount.to_string()),
                 ..Self::new(id, HIDDEN, "0", window, cx)
             },
             (Some(amount), Amounts::Shown) => Self::new(id, amount.to_string(), "0", window, cx),
-            (None, _) => Self::new(id, blank, "0", window, cx),
+            (None, Amounts::Hidden) => {
+                let field = Self::new(id, blank, "0", window, cx);
+                let cover = cx.new(|cx| InputState::new(window, cx).default_value(HIDDEN));
+                let input = field.target.state.clone();
+                let reveal = cx.subscribe_in(&cover, window, move |_, _, event, window, cx| {
+                    if matches!(event, InputEvent::Focus) {
+                        input.update(cx, |input, cx| input.focus(window, cx));
+                    }
+                });
+                Self {
+                    privacy: Privacy::Typed {
+                        blank,
+                        cover,
+                        _reveal: reveal,
+                    },
+                    ..field
+                }
+            }
+            (None, Amounts::Shown) => Self::new(id, blank, "0", window, cx),
         }
     }
 
     pub fn concealed(&self) -> bool {
-        self.concealed.is_some()
+        matches!(self.privacy, Privacy::Saved(_))
     }
 
     pub fn focus(&self, window: &mut Window, cx: &mut App) {
-        self.state.update(cx, |input, cx| {
-            input.focus(window, cx);
-            input.select_all(window, cx);
-        });
+        self.target.focus(window, cx);
     }
 
     pub fn set(&self, text: String, window: &mut Window, cx: &mut App) {
-        self.state
+        self.target
+            .state
             .update(cx, |input, cx| input.set_value(text, window, cx));
     }
 
     pub fn text(&self, cx: &App) -> String {
-        self.concealed
-            .clone()
-            .unwrap_or_else(|| self.state.read(cx).value().trim().to_owned())
+        match &self.privacy {
+            Privacy::Saved(amount) => amount.to_owned(),
+            Privacy::Shown | Privacy::Typed { .. } => {
+                self.target.state.read(cx).value().trim().to_owned()
+            }
+        }
     }
 
     pub fn invalid(&self, message: impl Into<String>) -> Problem {
         Problem {
-            field: Some(self.clone()),
+            field: Some(self.target.clone()),
             message: message.into(),
         }
     }
@@ -161,9 +228,19 @@ impl Field {
     }
 
     pub fn input(&self, label: &'static str, invalid: Option<&str>) -> Input {
-        Input::new(&self.state)
-            .id(self.id)
-            .accessibility_id(self.id)
+        self.styled(&self.target.state, label, invalid)
+    }
+
+    fn styled(
+        &self,
+        state: &Entity<InputState>,
+        label: &'static str,
+        invalid: Option<&str>,
+    ) -> Input {
+        let id = self.target.id;
+        Input::new(state)
+            .id(id)
+            .accessibility_id(id)
             .aria_label(label)
             .h(px(33.))
             .text_size(px(14.))
@@ -173,7 +250,7 @@ impl Field {
                     .bg(rgb(crate::design::CANVAS))
                     .text_color(rgb(MUTED))
             })
-            .when(invalid == Some(self.id), |input| {
+            .when(invalid == Some(id), |input| {
                 input
                     .focus_bordered(false)
                     .border_color(rgb(crate::design::LOSS))
@@ -181,18 +258,27 @@ impl Field {
     }
 
     pub fn render(&self, label: &'static str, unit: Unit, invalid: Option<&str>) -> Div {
-        let input = self.input(label, invalid);
         let symbol =
             |text: &'static str| div().text_size(px(13.)).text_color(rgb(MUTED)).child(text);
-        labelled(
-            label,
-            match unit {
-                Unit::Plain => input,
-                Unit::Dollars => input.prefix(symbol("$")),
-                Unit::Percent => input.suffix(symbol("%")),
-                Unit::Points => input.suffix(symbol("pts")),
-            },
-        )
+        let with_unit = |input: Input| match unit {
+            Unit::Plain => input,
+            Unit::Dollars => input.prefix(symbol("$")),
+            Unit::Percent => input.suffix(symbol("%")),
+            Unit::Points => input.suffix(symbol("pts")),
+        };
+        let input = with_unit(self.input(label, invalid));
+        match &self.privacy {
+            Privacy::Shown | Privacy::Saved(_) => labelled(label, input),
+            Privacy::Typed { blank, cover, .. } => labelled(
+                label,
+                Covered {
+                    state: self.target.state.clone(),
+                    blank,
+                    input,
+                    cover: with_unit(self.styled(cover, label, invalid)).readonly(true),
+                },
+            ),
+        }
     }
 }
 
@@ -313,45 +399,73 @@ pub(super) fn segments<T: Copy + PartialEq + 'static>(
 }
 
 #[derive(Clone)]
-pub(super) struct Choice<T>(pub T, pub &'static str);
+struct Month {
+    /// 1 for January to 12 for December.
+    number: u8,
+    name: &'static str,
+}
 
-impl<T: Copy + PartialEq> SearchableListItem for Choice<T> {
-    type Value = T;
+const MONTHS: [Month; 12] = [
+    Month::new(1, "January"),
+    Month::new(2, "February"),
+    Month::new(3, "March"),
+    Month::new(4, "April"),
+    Month::new(5, "May"),
+    Month::new(6, "June"),
+    Month::new(7, "July"),
+    Month::new(8, "August"),
+    Month::new(9, "September"),
+    Month::new(10, "October"),
+    Month::new(11, "November"),
+    Month::new(12, "December"),
+];
+
+impl Month {
+    const fn new(number: u8, name: &'static str) -> Self {
+        Self { number, name }
+    }
+}
+
+impl SearchableListItem for Month {
+    type Value = u8;
 
     fn title(&self) -> SharedString {
-        self.1.into()
+        self.name.into()
     }
 
-    fn value(&self) -> &T {
-        &self.0
+    fn value(&self) -> &u8 {
+        &self.number
     }
 }
 
-pub(super) struct Picker<T: Copy + PartialEq + 'static> {
-    pub state: Entity<SelectState<Vec<Choice<T>>>>,
-    initial: T,
+pub(super) struct MonthPicker {
+    state: Entity<SelectState<Vec<Month>>>,
+    initial: u8,
+    _changes: Subscription,
 }
 
-impl<T: Copy + PartialEq + 'static> Picker<T> {
-    pub fn new(
-        initial: T,
-        options: Vec<Choice<T>>,
-        window: &mut Window,
-        cx: &mut Context<Editor>,
-    ) -> Self {
-        let selected = options
+impl MonthPicker {
+    pub fn new(initial: u8, window: &mut Window, cx: &mut Context<Editor>) -> Self {
+        let selected = MONTHS
             .iter()
-            .position(|item| item.0 == initial)
+            .position(|month| month.number == initial)
             .map(IndexPath::new);
-        let state = cx.new(|cx| SelectState::new(options, selected, window, cx));
-        cx.subscribe(&state, |editor, _, _: &SelectEvent<Vec<Choice<T>>>, cx| {
+        let state = cx.new(|cx| SelectState::new(MONTHS.to_vec(), selected, window, cx));
+        let changes = cx.subscribe(&state, |editor, _, _: &SelectEvent<Vec<Month>>, cx| {
             editor.changed(cx);
-        })
-        .detach();
-        Self { state, initial }
+        });
+        Self {
+            state,
+            initial,
+            _changes: changes,
+        }
     }
 
-    pub fn value(&self, cx: &App) -> T {
+    pub fn focus(&self, window: &mut Window, cx: &mut App) {
+        self.state.focus_handle(cx).focus(window, cx);
+    }
+
+    pub fn value(&self, cx: &App) -> u8 {
         self.state
             .read(cx)
             .selected_value()

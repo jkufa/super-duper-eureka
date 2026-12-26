@@ -44,7 +44,7 @@ impl AccountForm {
         Self {
             id: account.map(|a| a.id.to_owned()),
             preset_name: None,
-            monthly: creating.then(|| Field::new("account-monthly", "", "0", window, cx)),
+            monthly: creating.then(|| Field::dollars("account-monthly", None, "", window, cx)),
             name: Field::new(
                 "account-name",
                 account.map(|a| a.name.to_owned()).unwrap_or_default(),

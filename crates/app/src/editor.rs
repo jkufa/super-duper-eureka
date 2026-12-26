@@ -40,8 +40,8 @@ pub enum EditorEvent {
 }
 
 enum Form {
-    Assumptions(Assumptions),
-    Account(AccountForm),
+    Assumptions(Box<Assumptions>),
+    Account(Box<AccountForm>),
     Rule(Box<RuleForm>),
     Missing,
 }
@@ -82,37 +82,39 @@ impl Editor {
     ) -> Self {
         let mut original = plan.clone();
         let form = match edit {
-            Edit::Assumptions => Form::Assumptions(Assumptions::new(plan, today, window, cx)),
-            Edit::Account(None) => {
-                Form::Account(AccountForm::new(None, plan, true, today, window, cx))
+            Edit::Assumptions => {
+                Form::Assumptions(Box::new(Assumptions::new(plan, today, window, cx)))
             }
+            Edit::Account(None) => Form::Account(Box::new(AccountForm::new(
+                None, plan, true, today, window, cx,
+            ))),
             Edit::Account(Some(id)) => plan
                 .accounts
                 .iter()
                 .find(|account| account.id == id)
                 .map_or(Form::Missing, |account| {
-                    Form::Account(AccountForm::new(
+                    Form::Account(Box::new(AccountForm::new(
                         Some(account),
                         plan,
                         false,
                         today,
                         window,
                         cx,
-                    ))
+                    )))
                 }),
             Edit::Import(remote) => original
                 .attach(&remote, None)
                 .ok()
                 .and_then(|()| original.accounts.last())
                 .map_or(Form::Missing, |account| {
-                    Form::Account(AccountForm::new(
+                    Form::Account(Box::new(AccountForm::new(
                         Some(account),
                         plan,
                         true,
                         today,
                         window,
                         cx,
-                    ))
+                    )))
                 }),
             Edit::Rule {
                 account_id,

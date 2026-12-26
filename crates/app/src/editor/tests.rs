@@ -11,7 +11,7 @@ use retirement_core::scenario::{
 };
 
 use super::{Edit, Editor, EditorEvent};
-use crate::amounts::Amounts;
+use crate::amounts::{Amounts, HIDDEN};
 use crate::model::{Growth, Link, Plan, Timing};
 
 fn today() -> CalendarDate {
@@ -62,6 +62,8 @@ impl<'a> WindowTest<'a> {
             Root::new(host, window, cx)
         });
         cx.simulate_resize(size(px(1100.), px(840.)));
+        cx.update(|window, _| window.activate_window());
+        cx.run_until_parked();
         cx.update(TestWindowExt::render_frame);
         Self { cx, events }
     }
@@ -863,6 +865,76 @@ fn concealed_deposit_and_growth_save_unchanged(cx: &mut TestAppContext) {
     assert_eq!(editor.find("rule-increase").value(), Some("••••••"));
     editor.click("editor-save");
     assert_eq!(editor.saved(), plan);
+}
+
+#[gpui_kit::test]
+fn typed_amounts_show_while_editing_and_hide_after_leaving_the_field(cx: &mut TestAppContext) {
+    let plan = Plan::empty(today());
+    let mut editor = WindowTest::open_with(cx, Edit::Account(None), &plan, Amounts::Hidden);
+    editor.cx.simulate_accessibility_activation();
+    assert_eq!(editor.find("account-balance").value(), Some("0"));
+    editor.fill("account-name", "Demo");
+    for (id, amount, next) in [
+        ("account-balance", "83917", "account-name"),
+        ("account-monthly", "64253", "account-balance"),
+    ] {
+        editor.fill(id, amount);
+        assert_eq!(editor.find(id).value(), Some(amount));
+        editor.click(next);
+        assert_eq!(editor.find(id).value(), Some(HIDDEN));
+    }
+    editor.click("account-name");
+    assert_eq!(editor.find("account-balance").value(), Some(HIDDEN));
+    let tree = editor.cx.update(|window, cx| {
+        window.render_frame(cx);
+        window.debug_a11y_tree_json().unwrap()
+    });
+    assert!(!tree.contains("83917") && !tree.contains("64253"));
+
+    editor.click("account-balance");
+    assert_eq!(editor.find("account-balance").value(), Some("83917"));
+    editor.press("tab");
+    assert_eq!(editor.find("account-balance").value(), Some(HIDDEN));
+    editor.press("shift-tab");
+    assert_eq!(editor.find("account-balance").value(), Some("83917"));
+
+    editor.click("account-name");
+    editor.click("editor-save");
+    let saved = editor.saved();
+    assert_eq!(saved.accounts[0].balance, 83_917.);
+    assert_eq!(saved.accounts[0].contributions[0].amount, 64_253.);
+}
+
+#[gpui_kit::test]
+fn typed_deposits_and_growth_hide_after_leaving_the_field(cx: &mut TestAppContext) {
+    let plan = Plan::example(today());
+    let edit = Edit::Rule {
+        account_id: plan.accounts[0].id.clone(),
+        rule_id: None,
+    };
+    let mut editor = WindowTest::open_with(cx, edit, &plan, Amounts::Hidden);
+    editor.fill("rule-dollars", "731");
+    editor.click("growth-flat");
+    assert_eq!(editor.find("rule-dollars").value(), Some(HIDDEN));
+    editor.fill("rule-increase", "29");
+    editor.click("rule-name");
+    assert_eq!(editor.find("rule-increase").value(), Some(HIDDEN));
+    editor.click("editor-save");
+    let rule = editor.saved().accounts[0].contributions[1].clone();
+    assert_eq!(rule.amount, 731.);
+    assert_eq!(rule.growth.unwrap().amount, 29.);
+}
+
+#[gpui_kit::test]
+fn an_invalid_hidden_amount_is_shown_for_correction(cx: &mut TestAppContext) {
+    let plan = Plan::empty(today());
+    let mut editor = WindowTest::open_with(cx, Edit::Account(None), &plan, Amounts::Hidden);
+    editor.fill("account-name", "Demo");
+    editor.fill("account-balance", "12x");
+    editor.click("account-name");
+    editor.click("editor-save");
+    assert!(editor.find("editor-error").visible());
+    assert_eq!(editor.find("account-balance").value(), Some("12x"));
 }
 
 #[gpui_kit::test]
