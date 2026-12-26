@@ -13,6 +13,8 @@ use gpui_kit::{
 };
 use retirement_core::date::CalendarDate;
 
+use std::{cell::Cell, rc::Rc};
+
 use super::Editor;
 use crate::amounts::{Amounts, HIDDEN};
 
@@ -66,9 +68,9 @@ enum Privacy {
     Saved(String),
     /// The input holds what was typed. The cover stands in for it while it isn't focused.
     Typed {
-        blank: &'static str,
+        edited: Rc<Cell<bool>>,
         cover: Entity<InputState>,
-        _reveal: Subscription,
+        _events: [Subscription; 2],
     },
 }
 
@@ -81,7 +83,7 @@ pub(super) struct Field {
 #[derive(IntoElement)]
 struct Covered {
     state: Entity<InputState>,
-    blank: &'static str,
+    edited: bool,
     input: Input,
     cover: Input,
 }
@@ -90,7 +92,7 @@ impl RenderOnce for Covered {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let state = self.state.read(cx);
         let editing = window.is_window_active() && state.focus_handle(cx).is_focused(window);
-        if editing || state.value() == self.blank {
+        if editing || !self.edited || state.value().is_empty() {
             self.input
         } else {
             self.cover
@@ -145,11 +147,18 @@ impl Field {
                         input.update(cx, |input, cx| input.focus(window, cx));
                     }
                 });
+                let edited = Rc::new(Cell::new(false));
+                let typed = Rc::clone(&edited);
+                let edits = cx.subscribe(&field.target.state, move |_, _, event, _| {
+                    if matches!(event, InputEvent::Change) {
+                        typed.set(true);
+                    }
+                });
                 Self {
                     privacy: Privacy::Typed {
-                        blank,
+                        edited,
                         cover,
-                        _reveal: reveal,
+                        _events: [reveal, edits],
                     },
                     ..field
                 }
@@ -270,11 +279,11 @@ impl Field {
         let input = with_unit(self.input(label, invalid));
         match &self.privacy {
             Privacy::Shown | Privacy::Saved(_) => labelled(label, input),
-            Privacy::Typed { blank, cover, .. } => labelled(
+            Privacy::Typed { edited, cover, .. } => labelled(
                 label,
                 Covered {
                     state: self.target.state.clone(),
-                    blank,
+                    edited: edited.get(),
                     input,
                     cover: with_unit(self.styled(cover, label, invalid)).readonly(true),
                 },

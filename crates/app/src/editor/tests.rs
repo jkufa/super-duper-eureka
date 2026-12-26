@@ -937,6 +937,20 @@ fn typed_deposits_and_growth_hide_after_leaving_the_field(cx: &mut TestAppContex
 }
 
 #[gpui_kit::test]
+fn a_typed_zero_hides_like_any_other_amount(cx: &mut TestAppContext) {
+    let plan = Plan::empty(today());
+    let mut editor = WindowTest::open_with(cx, Edit::Account(None), &plan, Amounts::Hidden);
+    editor.fill("account-name", "Demo");
+    for amount in ["250", "0"] {
+        editor.fill("account-balance", amount);
+        editor.click("account-name");
+        assert_eq!(editor.find("account-balance").value(), Some(HIDDEN));
+    }
+    editor.click("editor-save");
+    assert_eq!(editor.saved().accounts[0].balance, 0.);
+}
+
+#[gpui_kit::test]
 fn an_invalid_hidden_amount_is_shown_for_correction(cx: &mut TestAppContext) {
     let plan = Plan::empty(today());
     let mut editor = WindowTest::open_with(cx, Edit::Account(None), &plan, Amounts::Hidden);
