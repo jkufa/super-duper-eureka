@@ -1,4 +1,7 @@
-use std::time::{Duration, Instant};
+use std::{
+    collections::BTreeSet,
+    time::{Duration, Instant},
+};
 
 use gpui_kit::{
     Context, Entity, Subscription, Task, Window, component::input::InputState, prelude::*,
@@ -8,7 +11,10 @@ use retirement_sync::{
     load_credentials, portal_url, save_credentials,
 };
 
-use crate::planner::Planner;
+use crate::{
+    model::{Account, Plan},
+    planner::Planner,
+};
 
 const REFRESH_INTERVAL: Duration = Duration::from_secs(60 * 60 * 6);
 const RETRY_INTERVAL: Duration = Duration::from_secs(60 * 30);
@@ -18,6 +24,8 @@ const PORTAL_TIMEOUT: Duration = Duration::from_secs(600);
 struct Portal {
     started: Instant,
     awaiting_return: bool,
+    /// Accounts that existed before sign-in, so their recovery doesn't end the wait.
+    known: BTreeSet<String>,
 }
 
 pub struct Connections {
@@ -80,6 +88,27 @@ impl Connections {
         self.request.is_none() && self.next.is_some_and(|next| Instant::now() >= next)
     }
 
+    /// Reconnecting brings back accounts with expired access, so those count as new.
+    fn known_accounts(&self, plan: &Plan, repairing: bool) -> BTreeSet<String> {
+        let expired = |id: &str| {
+            repairing
+                && self
+                    .report
+                    .unavailable
+                    .iter()
+                    .any(|account| account.id == id && account.reason == Error::Disabled)
+        };
+        let available = self.report.available.iter().map(|a| a.id.as_str());
+        let unavailable = self.report.unavailable.iter().map(|a| a.id.as_str());
+        let linked = plan.accounts.iter().filter_map(Account::remote_id);
+        available
+            .chain(unavailable)
+            .chain(linked)
+            .filter(|id| !expired(id))
+            .map(str::to_owned)
+            .collect()
+    }
+
     fn awaiting_portal(&self) -> bool {
         self.portal
             .as_ref()
@@ -101,7 +130,7 @@ enum Job {
 enum Response {
     Missing,
     Removed,
-    Portal(String),
+    Portal { url: String, repairing: bool },
     Accounts(AccountReport),
     RefreshFailed(Error),
 }
@@ -142,7 +171,10 @@ impl Job {
             }
             Self::Connect(repair) => {
                 let creds = load_credentials()?.ok_or(Error::InvalidStoredCredentials)?;
-                portal_url(&creds, repair.as_ref()).map(Response::Portal)
+                portal_url(&creds, repair.as_ref()).map(|url| Response::Portal {
+                    url,
+                    repairing: repair.is_some(),
+                })
             }
             Self::Forget => delete_credentials().map(|()| Response::Removed),
         }
@@ -255,11 +287,13 @@ impl Planner {
                     );
                 }
             }
-            Ok(Response::Portal(url)) => {
+            Ok(Response::Portal { url, repairing }) => {
                 cx.open_url(&url);
+                let known = sync.known_accounts(&self.plan, repairing);
                 sync.portal = Some(Portal {
                     started: Instant::now(),
                     awaiting_return: true,
+                    known,
                 });
                 sync.status =
                     "Finish in your browser. We’ll check for accounts when you return.".into();
@@ -287,17 +321,13 @@ impl Planner {
         sync.warning = None;
         sync.replace = false;
         sync.mapping = None;
-        if report
-            .available
-            .iter()
-            .any(|a| !sync.report.available.iter().any(|old| old.id == a.id))
-            || sync
-                .portal
-                .as_ref()
-                .is_some_and(|portal| portal.started.elapsed() >= PORTAL_TIMEOUT)
-        {
-            sync.portal = None;
-        }
+        sync.portal.take_if(|portal| {
+            portal.started.elapsed() >= PORTAL_TIMEOUT
+                || report
+                    .available
+                    .iter()
+                    .any(|account| !portal.known.contains(&account.id))
+        });
         sync.report = report;
         sync.pending = true;
         sync.schedule(REFRESH_INTERVAL);
@@ -498,6 +528,7 @@ mod tests {
                 app.connections.portal = Some(Portal {
                     started: Instant::now().checked_sub(open_for).unwrap(),
                     awaiting_return: false,
+                    known: BTreeSet::new(),
                 });
                 let before = Instant::now();
                 app.finish_request(Ok(Response::RefreshFailed(error)), cx);
@@ -514,6 +545,79 @@ mod tests {
         });
     }
 
+    fn remote(id: &str) -> RemoteAccount {
+        RemoteAccount {
+            raw_type: None,
+            fingerprint: Some(id.into()),
+            id: id.into(),
+            name: id.into(),
+            institution: "Fidelity".into(),
+            balance: 100.,
+            as_of: "2026-12-12".into(),
+            received_at: "2026-12-12T17:00:00Z".into(),
+        }
+    }
+
+    fn failed(id: &str, reason: Error) -> UnavailableAccount {
+        UnavailableAccount {
+            fingerprint: Some(id.into()),
+            id: id.into(),
+            name: id.into(),
+            institution: "Fidelity".into(),
+            reason,
+        }
+    }
+
+    #[gpui_kit::test]
+    fn an_existing_account_recovering_does_not_end_the_wait_for_a_new_login(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(crate::design::init);
+        let (planner, cx) =
+            cx.add_window_view(|w, cx| Planner::new(crate::planner::today(), w, cx));
+        let report = |available: &[&str], unavailable| AccountReport {
+            available: available.iter().copied().map(remote).collect(),
+            unavailable,
+            ..Default::default()
+        };
+        let portal = |repairing| {
+            Ok(Response::Portal {
+                url: "https://example.invalid".into(),
+                repairing,
+            })
+        };
+        planner.update(cx, |app, cx| {
+            for first in [
+                report(&["existing"], vec![]),
+                report(&[], vec![failed("existing", Error::Timeout)]),
+            ] {
+                app.received(first, cx);
+                app.finish_request(portal(false), cx);
+                app.finish_request(Ok(Response::RefreshFailed(Error::Network)), cx);
+                app.received(report(&[], vec![failed("existing", Error::Timeout)]), cx);
+                app.received(report(&["existing"], vec![]), cx);
+                assert!(app.connections.awaiting_portal());
+                assert!(app.connections.next.unwrap() <= Instant::now() + PORTAL_INTERVAL);
+                app.received(report(&["existing", "new"], vec![]), cx);
+                assert!(!app.connections.awaiting_portal());
+                assert!(app.connections.next.unwrap() > Instant::now() + RETRY_INTERVAL);
+            }
+
+            app.received(
+                report(&["other"], vec![failed("existing", Error::Disabled)]),
+                cx,
+            );
+            app.finish_request(portal(true), cx);
+            app.received(
+                report(&["other"], vec![failed("existing", Error::Disabled)]),
+                cx,
+            );
+            assert!(app.connections.awaiting_portal());
+            app.received(report(&["other", "existing"], vec![]), cx);
+            assert!(!app.connections.awaiting_portal());
+        });
+    }
+
     #[gpui_kit::test]
     fn empty_discovery_keeps_the_portal_pending_and_distinguishes_connected_logins(
         cx: &mut TestAppContext,
@@ -527,6 +631,7 @@ mod tests {
             app.connections.portal = Some(Portal {
                 started: Instant::now(),
                 awaiting_return: true,
+                known: BTreeSet::new(),
             });
             app.received(AccountReport::default(), cx);
             assert!(app.connections.check_on_return());
