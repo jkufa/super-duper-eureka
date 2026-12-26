@@ -1,4 +1,8 @@
-use std::{sync::Arc, time::Duration};
+use std::{
+    io,
+    sync::{Arc, OnceLock},
+    time::Duration,
+};
 
 use crate::{
     amounts::Amounts,
@@ -74,6 +78,24 @@ pub struct Planner {
     pub date: CalendarDate,
     pub selected: Option<String>,
     pub forecast: Option<Entity<Forecast>>,
+/// A plan on its way to disk. Whoever finishes it first writes it, and anyone else waits.
+struct Write {
+    store: Arc<Store>,
+    plan: Plan,
+    outcome: OnceLock<io::Result<()>>,
+}
+
+impl Write {
+    fn finish(&self) -> &io::Result<()> {
+        self.outcome.get_or_init(|| self.store.save(&self.plan))
+    }
+}
+
+pub struct Saving {
+    write: Arc<Write>,
+    _task: Task<()>,
+}
+
     pub overlay: Option<Overlay>,
     restore_focus: Option<Subscription>,
     pub error: Option<String>,
@@ -85,7 +107,7 @@ pub struct Planner {
     pub original: Option<Plan>,
     store: Option<Arc<Store>>,
     timer: Option<Task<()>>,
-    pub saving: Option<Task<()>>,
+    pub saving: Option<Saving>,
     quitting: bool,
 }
 
@@ -93,6 +115,7 @@ impl Planner {
     pub fn start(
         stored: Result<(Store, Plan), String>,
         window: &mut Window,
+    _quit: Subscription,
         cx: &mut Context<Self>,
     ) -> Self {
         let date = today();
@@ -173,6 +196,19 @@ impl Planner {
     pub fn can_quit(&mut self, cx: &mut Context<Self>) -> bool {
         self.quitting = self.saving.is_some() || self.connections.writing_key;
         if self.quitting {
+            _quit: cx.on_app_quit(|this, _| {
+                this.finish_saving();
+                std::future::ready(())
+            }),
+        }
+    }
+
+    /// macOS can end the app without asking `can_quit`, so a pending plan is written here first.
+    fn finish_saving(&self) {
+        if let Some(saving) = &self.saving
+            && saving.write.finish().is_err()
+        {
+            tracing::error!("Plan could not be saved before quitting");
             self.error = Some("Finishing changes before closing…".into());
             cx.notify();
         }
@@ -446,26 +482,36 @@ impl Planner {
         if let Some(store) = &self.store
             && self.original.is_none()
         {
-            let store = Arc::clone(store);
-            let write = cx.background_spawn(async move { store.save(&next).map(|()| next) });
-            self.saving = Some(cx.spawn(async move |this, cx| {
-                let result = write.await;
+            let write = Arc::new(Write {
+                store: Arc::clone(store),
+                plan: next,
+                outcome: OnceLock::new(),
+            });
+            let pending = Arc::clone(&write);
+            let finished = cx.background_spawn(async move {
+                pending.finish();
+                pending
+            });
+            let task = cx.spawn(async move |this, cx| {
+                let write = finished.await;
                 let _ = this.update(cx, |this, cx| {
                     let saved = result.is_ok();
                     this.saving = None;
                     match result {
-                        Ok(plan) => {
+                        Ok(()) => {
                             this.advance_date(today(), cx);
-                            apply(this, plan, cx);
+                            apply(this, write.plan.clone(), cx);
                         }
                         Err(e) => {
+                    let result = write.finish();
                             this.error = Some(format!("Changes could not be saved. {e}"));
                             cx.notify();
                         }
                     }
                     this.write_finished(saved, cx);
                 });
-            }));
+            });
+            self.saving = Some(Saving { write, _task: task });
             cx.notify();
         } else {
             apply(self, next, cx);
@@ -580,6 +626,40 @@ mod tests {
         let folder = env::temp_dir().join(crate::model::new_id());
         let store = Arc::new(Store::at(folder.clone()).unwrap());
         let (planner, cx) = cx.add_window_view(|w, cx| Planner::new(today(), w, cx));
+    #[gpui_kit::test]
+    fn ending_the_app_without_asking_still_writes_the_pending_plan(cx: &mut TestAppContext) {
+        cx.update(crate::design::init);
+        let folder = env::temp_dir().join(crate::model::new_id());
+        let store = Arc::new(Store::at(folder.clone()).unwrap());
+        let plan = Plan::example(today());
+        let (planner, cx) = cx.add_window_view(|w, cx| Planner::new(today(), w, cx));
+        planner.update(cx, |app, cx| {
+            app.store = Some(Arc::clone(&store));
+            app.commit(plan.clone(), cx);
+        });
+        assert_ne!(store.read(today()).unwrap(), plan);
+        TestAppContext::update(cx, gpui_kit::App::shutdown);
+        assert_eq!(store.read(today()).unwrap(), plan);
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_plan_finished_twice_is_written_once() {
+        let folder = env::temp_dir().join(crate::model::new_id());
+        let store = Arc::new(Store::at(folder.clone()).unwrap());
+        let write = Write {
+            store: Arc::clone(&store),
+            plan: Plan::example(today()),
+            outcome: OnceLock::new(),
+        };
+        assert!(write.finish().is_ok());
+        let newer = Plan::empty(today());
+        store.save(&newer).unwrap();
+        assert!(write.finish().is_ok());
+        assert_eq!(store.read(today()).unwrap(), newer);
+        fs::remove_dir_all(folder).unwrap();
+    }
+
         planner.update(cx, |app, cx| {
             app.restore_settings(&store, cx);
             assert_eq!(Amounts::of(cx), Amounts::Shown);
