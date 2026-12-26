@@ -1,7 +1,9 @@
 use std::{ops::Range, rc::Rc};
 
 use retirement_core::{
-    project::{Band, MonthlyRow, Series, project_scenario, trace_account},
+    project::{
+        Band, MonthlyFlow, MonthlyRow, Series, WeightedSeries, project_scenario, trace_account,
+    },
     scenario::{Account, Compounding, Scenario},
     schedule::Bucket,
 };
@@ -34,6 +36,8 @@ pub(super) struct Year {
 pub(super) struct Timeline {
     pub opening: f64,
     pub months: Vec<MonthlyRow>,
+    /// One flow per month in `months`.
+    flows: Vec<MonthlyFlow>,
 }
 
 impl From<&Series> for Timeline {
@@ -41,6 +45,17 @@ impl From<&Series> for Timeline {
         Self {
             opening: series.start_balance(),
             months: series.monthly().to_vec(),
+            flows: series.flows().to_vec(),
+        }
+    }
+}
+
+impl From<&WeightedSeries> for Timeline {
+    fn from(series: &WeightedSeries) -> Self {
+        Self {
+            opening: series.start_balance(),
+            months: series.monthly().to_vec(),
+            flows: series.flows().to_vec(),
         }
     }
 }
@@ -67,13 +82,21 @@ impl Timeline {
     }
 
     pub fn period(&self, months: Range<usize>) -> Period {
-        let last = self.months[months.end - 1];
-        let before = months.start.checked_sub(1).map(|index| self.months[index]);
+        let (deposits, interest) = if months.start == 0 {
+            let last = self.months[months.end - 1];
+            (last.contributions(), last.interest())
+        } else {
+            self.flows[months.clone()]
+                .iter()
+                .fold((0., 0.), |(deposits, interest), flow| {
+                    (deposits + flow.contributions(), interest + flow.interest())
+                })
+        };
         Period {
             opening: self.balance(months.start),
-            deposits: last.contributions() - before.map_or(0., MonthlyRow::contributions),
-            interest: last.interest() - before.map_or(0., MonthlyRow::interest),
-            closing: last.balance(),
+            deposits,
+            interest,
+            closing: self.balance(months.end),
         }
     }
 }
@@ -121,10 +144,7 @@ impl Projection {
                 Some(account.annual_rate()),
             )
         } else {
-            let baseline = Timeline {
-                opening: total.start_balance(),
-                months: total.monthly().to_vec(),
-            };
+            let baseline = Timeline::from(total);
             let rate = exposed_to_interest(&scenario, &baseline)?.then(|| output.effective_rate());
             (
                 baseline,

@@ -12,6 +12,7 @@ use super::{
     Design, Forecast,
     data::{Period, Projection},
 };
+use crate::amounts::Amounts;
 
 pub(super) fn file() -> Value {
     json!({
@@ -109,6 +110,36 @@ fn partial_years_and_months_show_flows_in_the_period_only() {
             interest: 0.,
             closing: 12300.,
         }
+    );
+}
+
+#[test]
+fn a_month_shows_its_own_deposits_not_the_rounded_difference_of_totals() {
+    let mut file = file();
+    file["interest"]["annualRate"] = json!(0.);
+    file["accounts"][0]["contributions"] = json!([
+        {
+            "id": "first",
+            "type": "flat",
+            "amount": 500.04,
+            "timing": { "frequency": "oneTime", "on": "2026-12-20" }
+        },
+        {
+            "id": "second",
+            "type": "flat",
+            "amount": 99.5,
+            "timing": { "frequency": "oneTime", "on": "2027-01-10" }
+        }
+    ]);
+    let id = file["accounts"][0]["id"].as_str().unwrap().to_owned();
+    let data = Projection::new(scenario(file), Some(&id)).unwrap();
+    let january = data.baseline.period(1..2);
+    assert_eq!(january.deposits, 99.5);
+    assert_eq!(Amounts::Shown.projected(january.deposits), "$100");
+    let all = data.baseline.period(0..data.baseline.months.len());
+    assert_eq!(
+        all.deposits,
+        data.baseline.months.last().unwrap().contributions()
     );
 }
 
