@@ -264,6 +264,27 @@ fn an_identity_seen_while_the_plan_could_not_change_survives_later_reports(
 }
 
 #[gpui_kit::test]
+fn relinking_does_not_offer_the_previous_login_as_a_new_account(cx: &mut TestAppContext) {
+    cx.update(crate::design::init);
+    let (planner, cx) = cx.add_window_view(|window, cx| Planner::new(date(), window, cx));
+    let mut report = snapshot(10_000.);
+    let mut replacement = report.available[0].clone();
+    replacement.id = "replacement".into();
+    planner.update(cx, |app, cx| {
+        app.plan.attach(&report.available[0], None).unwrap();
+        report.available[0].fingerprint = None;
+        report.available.push(replacement);
+        app.received(report, cx);
+        let local = app.plan.accounts[0].id.clone();
+        app.attach("replacement", Some(&local), cx);
+        assert_eq!(app.plan.accounts[0].remote_id(), Some("replacement"));
+        assert_eq!(app.suggestions().count(), 0);
+        app.attach("retirement", None, cx);
+        assert_eq!(app.plan.accounts.len(), 1);
+    });
+}
+
+#[gpui_kit::test]
 fn a_time_zone_change_on_the_same_date_updates_the_fidelity_screen(cx: &mut TestAppContext) {
     cx.update(crate::design::init);
     let (planner, cx) = cx.add_window_view(|window, cx| Planner::new(date(), window, cx));

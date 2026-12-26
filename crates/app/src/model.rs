@@ -179,13 +179,14 @@ impl Plan {
 }
 
 impl Plan {
-    /// Whether the plan would be valid with a later end date.
+    /// Whether the end date has passed and nothing else is wrong.
     pub fn only_ended(&self, today: CalendarDate) -> bool {
         let extended = Self {
             end_date: Self::empty(today).end_date,
             ..self.clone()
         };
-        self.scenario(today).is_err() && extended.scenario(today).is_ok()
+        CalendarDate::parse(&self.end_date).is_some_and(|end| end <= today)
+            && extended.scenario(today).is_ok()
     }
 
     pub fn example(today: CalendarDate) -> Self {
@@ -304,6 +305,12 @@ impl Plan {
             }
         }
         unavailable
+    }
+
+    /// Fingerprints by remote account ID.
+    pub fn identities(&self) -> impl Iterator<Item = (String, String)> {
+        let links = self.accounts.iter().filter_map(|a| a.link.as_ref());
+        links.filter_map(|link| Some((link.remote_id.to_owned(), link.fingerprint.to_owned()?)))
     }
 
     /// Accounts whose balance is missing or older than the saved one still report who they are,
@@ -559,6 +566,7 @@ mod tests {
             ("2026-12-13", true),
             ("2026-12-14", true),
             ("2026-12-15", false),
+            ("2026-02-31", false),
         ] {
             plan.end_date = end.into();
             assert_eq!(plan.only_ended(today), ended, "{end}");

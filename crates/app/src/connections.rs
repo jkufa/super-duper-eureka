@@ -69,7 +69,8 @@ pub struct Connections {
     next: Option<Instant>,
     /// No automatic check runs before this.
     blocked_until: Option<Instant>,
-    /// Fingerprints by account ID from every report, kept until the plan can save them.
+    /// Fingerprints by account ID from the plan and every report. A link that is replaced or not
+    /// saved yet, or a report that omits one, doesn't lose it.
     identities: BTreeMap<String, String>,
     pending: bool,
     portal: Option<Portal>,
@@ -392,6 +393,8 @@ impl Planner {
         sync.mapping = None;
         sync.portal
             .take_if(|portal| !portal.open(Instant::now()) || portal.sign_in.delivered(&report));
+        let plan = self.original.as_ref().unwrap_or(&self.plan);
+        sync.identities.extend(plan.identities());
         sync.identities.extend(report.identities());
         for remote in &mut report.available {
             remote.fingerprint = sync.identities.get(&remote.id).cloned();

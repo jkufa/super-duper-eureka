@@ -210,7 +210,8 @@ impl Planner {
         }
     }
 
-    /// macOS can end the app without asking `can_quit`, so a pending plan is written here first.
+    /// macOS can end the app without asking `can_quit`, and closing the window drops the planner
+    /// before the app quits, so both write a pending plan here.
     /// A refresh still waiting for an editor to close goes on top of it.
     fn finish_saving(&self) {
         let written = self
@@ -240,6 +241,8 @@ impl Planner {
         if self.quitting {
             self.error = Some("Finishing changes before closing…".into());
             cx.notify();
+        } else {
+            self.finish_saving();
         }
         !self.quitting
     }
@@ -734,6 +737,12 @@ mod tests {
     #[gpui_kit::test]
     fn ending_the_app_saves_a_refresh_that_was_waiting_for_an_editor(cx: &mut TestAppContext) {
         cx.update(crate::design::init);
+        for close_window in [false, true] {
+            assert_waiting_refresh_survives(close_window, cx);
+        }
+    }
+
+    fn assert_waiting_refresh_survives(close_window: bool, cx: &mut TestAppContext) {
         let folder = env::temp_dir().join(crate::model::new_id());
         let store = Arc::new(Store::at(folder.clone()).unwrap());
         let (planner, cx) = cx.add_window_view(|w, cx| Planner::new(today(), w, cx));
@@ -767,7 +776,11 @@ mod tests {
                 assert_eq!(app.plan.accounts[0].balance, 500.);
             });
         });
-        TestAppContext::update(cx, gpui_kit::App::shutdown);
+        if close_window {
+            assert!(planner.update(cx, Planner::can_quit));
+        } else {
+            TestAppContext::update(cx, gpui_kit::App::shutdown);
+        }
         let persisted = store.read(today()).unwrap();
         assert_eq!(persisted.accounts[0].balance, 725.);
         let link = persisted.accounts[0].link.as_ref().unwrap();
