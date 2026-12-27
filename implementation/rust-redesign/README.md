@@ -1,12 +1,10 @@
 # Rust redesign
 
-Date: 2026-11-28
-Status: specs 1 to 4 are built. The Rust engine and CLI replace the TypeScript ones, which are deleted. Spec 5, the GPUI app, is next
-Replaces: the gpuix port plan. Its specs and the chart geometry PoC are in git history at `2f5b79d`, under `implementation/gpuix-port/`.
+Updated 2026-12-13. The Rust engine, CLI, native macOS app and read-only Fidelity integration are implemented on the desktop feature branch. Live authorization requires the owner's SnapTrade Personal key. The live website remains on `main`.
 
-The retirement calculator becomes a macOS desktop app written in Rust on GPUI. There is no web target. The data model changes from one lump-sum balance to many accounts, each with its own balance, return and contribution rules. SnapTrade sync comes last and uses the owner's own API key.
+[Build and use the app](../../README.md) · [Desktop behaviour](05-desktop.md) · [Sync contract](../../crates/sync/README.md)
 
-The contract changes land in the TypeScript calculator first, because that is the code with tests we trust. The engine then moves to Rust and is checked against the TypeScript one. After that, all TypeScript is deleted.
+This replaces the gpuix port plan. Its specs and chart geometry prototype are in git history at `2f5b79d` under `implementation/gpuix-port/`. The TypeScript calculator served as the reference for the Rust engine before removal from this branch.
 
 ## Specs, in order
 
@@ -14,10 +12,8 @@ The contract changes land in the TypeScript calculator first, because that is th
 2. [TS engine rebuild](02-ts-engine-rebuild-spec.md)
 3. [Rust groundwork](03-rust-groundwork-spec.md)
 4. [Rust port](04-rust-port-spec.md)
-5. GPUI app. Not specified. It needs its own interview first. See "For the GPUI interview" below.
-6. SnapTrade. Not specified. It comes after the app.
-
-Spec 3 touches no TypeScript, so it can run while spec 2 is in progress. Spec 4 needs both.
+5. [Native GPUI app](05-desktop.md#step-5--native-plan)
+6. [Fidelity via SnapTrade Personal](05-desktop.md#step-6--read-only-fidelity-balances)
 
 ## Decisions
 
@@ -57,19 +53,15 @@ The interview did not settle these. The specs assume them. Change them here firs
 | Account `kind`                            | A label with no effect on the maths: `pretax`, `roth`, `taxable` or `other`                                                                         |
 | Money in the saved file                   | Plain dollar numbers. The file has a `version` field                                                                                                |
 | What the end date includes                | It is a boundary. The last day counted is the day before it                                                                                         |
-| What an as-of date means                  | The balance at the start of that day, so that day earns interest                                                                                    |
+| What an as-of date means                  | Interest starts that day. See [deposit handling](05-desktop.md) for balances that include deposits on the same day.                                                                                    |
 | When salary raises apply                  | Salary has its own `asOf` date. A raise applies on each 1 January after it                                                                          |
 | What growth on a rule counts from         | Whole years or months elapsed since the rule's `startDate`. A rule with growth must have one                                                        |
 | How a partial month earns in monthly mode | The month's interest times the share of its days inside the range                                                                                   |
 | Negative balances                         | A validation error. The effective rate needs balances and deposits at zero or above                                                                 |
 | Compiler version                          | Settled: latest stable from Homebrew, 1.100.0 on 2026-11-27. This machine was upgraded to it from 1.93.1 that day                                   |
 | Task runner for the Rust checks           | `just`, as Codex and Goose use                                                                                                                      |
-| Rust date type                            | `jiff-core`'s civil date in `core`, so the engine cannot call a clock or time zone function. `jiff` in the CLI only. No hand-written leap-year code |
+| Rust date type                            | `jiff-core`'s civil date in `core`, so the engine cannot call a clock or time zone function. `jiff` outside core only. No hand-written leap-year code |
 | The first exemplar module                 | The date and validated scenario types, in spec 3. The schedule builder is the second exemplar and the first unit of spec 4                          |
-
-## Accepted risk
-
-GPUI has not been tested for this app's forms, charts or agent verification, and the engine moves to Rust before it is. If GPUI falls short after spec 4, the fallback is gpuix-svelte on desktop. That would need the Rust engine exposed to it, or the TypeScript engine restored from history.
 
 ## Orchestration
 
@@ -87,10 +79,12 @@ The models are set in `AGENTS.md` under "Rust Redesign", "Models". They are unch
 | Spec 4 part E (CLI)                                             | Medium        |
 | Spec 4 parts F and G (parity harness, golden files, properties) | High          |
 | Spec 4 part H (TypeScript deletion)                             | Low           |
+| Step 5 native UI, state and persistence                         | High          |
+| Step 6 account integrity, authentication and sync               | High          |
 
 One PR per part. Each PR targets `rust-redesign`, or the PR below it in a stack.
 
-## Facts the plan rests on
+## Historical baseline from November 2026
 
 - The engine is deterministic. Variance is three runs, at the rate, the rate plus the variance and the rate minus it. There is no Monte Carlo.
 - Measured on this machine with Bun 1.4.5, a 30-year projection and five rules. Rerunning today's engine 60 times takes 37.6 ms with monthly compounding and 62.3 ms with daily. A compound-only loop over a prebuilt schedule takes 0.07 ms and 1.5 ms for the same 60 passes. The second pair is a stripped-down prototype loop.
@@ -101,28 +95,6 @@ One PR per part. Each PR targets `rust-redesign`, or the PR below it in a stack.
 - `main` last moved on 2026-11-21, at `ddbb779`. `rust-redesign` contains every commit on it.
 - The live site builds from `main`. GitHub's deployment records show every Production deployment came from a commit on `main`, the latest from `ddbb779`. Pushes to the gpuix and redesign branches produce Preview deployments only, and those fail once spec 1 deletes the app.
 - Lint research, read on 2026-11-27 from the repos' own files. Codex lists 36 Clippy rules as errors and enables no whole group. Zed lists 5 and switches the `style` group off. Turso lists 10. Goose uses the defaults. Codex and Zed pin the compiler and use `cargo-shear`. Codex uses `cargo-nextest` and `cargo-deny`.
-
-## For the GPUI interview
-
-Open questions for step 5, with the facts found so far.
-
-- How GPUI is pinned. The published `gpui` crate is 0.2.2 from October 2025. Its README says it is pre-1.0 with frequent breaking changes. GPUI Kit from Longbridge pins a matching GPUI itself.
-- The component library. `gpui-component` is at 0.11.0, published 2026-11-23, with a release most weeks. Its README names data tables, virtual lists and built-in charts. It does not name text inputs, selects or date pickers, so check its docs before relying on them.
-- How agents verify the UI. This machine denies Screen Recording to agent sessions. GPUI has a `gpui::test` macro and `TestAppContext`. Zed's screenshot tests use Zed's own runner and need Screen Recording.
-- Screen scope: the account list, the stacked chart, the drill-down, whether a debugger screen exists, and how rule timing is entered.
-- Where scenarios are saved, and whether there is more than one.
-- Lint tier for the app crate. Decision 20 applies. Zed does not apply strict style rules to GPUI code.
-- Working rules worth copying from gpuix's `AGENTS.md`: read GPUI's source before writing against it, search Zed's issues before working around anything, give elements stable name ids and never list indexes, keep one scroll container, judge performance on release builds only.
-- Build needs Xcode and `cmake`, and may need `xcodebuild -downloadComponent MetalToolchain` once.
-
-## SnapTrade facts for step 6
-
-- There is no Rust SDK and no `snaptrade` crate. Official SDKs are Python, TypeScript, Java, Ruby, C#, PHP and Go.
-- A direct call is signed. Add `clientId` and a Unix `timestamp` to the query string. Build a JSON object with `content`, `path` and `query`, sort its keys, strip whitespace, compute HMAC-SHA256 with the consumer key, Base64 the digest and send it in the `Signature` header. The docs have a worked example to use as a test vector.
-- A "Personal API Key" mode exists, which is the bring-your-own-key case.
-- Reads cover positions, balances and typed transactions. Nothing exposes a recurring deposit schedule. The account type is free text from the brokerage, which is why `kind` is set by the user.
-- Fidelity is read-only and needs approval before the first connection. Whether a Fidelity employer 401k comes through is unknown.
-- A sync replaces balances and sets each synced account's as-of date to today. Decisions 13, 14 and 16 exist so that this moves nothing else.
 
 ## References
 

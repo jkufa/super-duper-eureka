@@ -31,11 +31,11 @@ struct Inventory {
 const GROUPS: [(&str, usize); 4] = [
     ("examples", 5),
     ("generated", 200),
-    ("hand-computed", 10),
+    ("hand-computed", 11),
     ("regressions", 14),
 ];
 
-const TOTAL_CASES: usize = 229;
+const TOTAL_CASES: usize = 230;
 
 const INVENTORY: Inventory = Inventory {
     groups: &GROUPS,

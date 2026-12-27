@@ -158,6 +158,9 @@ fn basis_name(basis: SalaryBasis) -> &'static str {
 fn timing_file(timing: Timing) -> Value {
     match timing {
         Timing::OneTime(on) => json!({ "frequency": "oneTime", "on": on.to_string() }),
+        Timing::Weekly(_) => json!({ "frequency": "weekly" }),
+        Timing::Biweekly(_) => json!({ "frequency": "biweekly" }),
+        Timing::Semimonthly(_) => json!({ "frequency": "semimonthly" }),
         Timing::Monthly(monthly) => json!({
             "frequency": "monthly",
             "day": monthly.day(),

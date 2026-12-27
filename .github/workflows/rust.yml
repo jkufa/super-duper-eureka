@@ -1,0 +1,37 @@
+name: Rust
+
+on:
+  pull_request:
+    branches: [rust-redesign]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: macos-26
+    timeout-minutes: 45
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the toolchain from rust-toolchain.toml
+        run: rustup toolchain install --no-self-update
+      - name: Check the Metal compiler
+        run: xcrun metal --version || xcodebuild -downloadComponent MetalToolchain
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        with:
+          fallback: none
+          tool: |
+            just@1.59.0
+            cargo-nextest@0.9.152
+            cargo-deny@0.22.1
+            cargo-shear@1.14.1
+      - run: just check

@@ -7,8 +7,8 @@ mod weighted;
 use serde::Serialize;
 
 use super::{
-    MonthlyRow, ProjectionError, Series, TraceSegment, project_account, trace_account_range,
-    yearly_rows,
+    MonthlyRow, PeriodFlow, ProjectionError, Series, TraceSegment, project_account,
+    trace_account_range, yearly_rows,
 };
 use crate::date::CalendarDate;
 use crate::scenario::{Account, AccountId, Scenario};
@@ -353,20 +353,23 @@ fn total_of<'a>(
     scenario: &Scenario,
     accounts: &[AccountProjection<'_>],
 ) -> Result<Series, ProjectionError<'a>> {
+    let monthly: Vec<_> = month_segments(scenario.today(), scenario.end_date())
+        .map(|segment| MonthlyRow {
+            year: segment.from().year(),
+            month: segment.from().month(),
+            balance: 0.0,
+            contributions: 0.0,
+            interest: 0.0,
+        })
+        .collect();
     let mut total = Series {
         start_balance: 0.0,
         final_balance: 0.0,
         total_contributions: 0.0,
         total_interest: 0.0,
-        monthly: month_segments(scenario.today(), scenario.end_date())
-            .map(|segment| MonthlyRow {
-                year: segment.from().year(),
-                month: segment.from().month(),
-                balance: 0.0,
-                contributions: 0.0,
-                interest: 0.0,
-            })
-            .collect(),
+        flows: vec![PeriodFlow::default(); monthly.len()],
+        yearly_flows: vec![PeriodFlow::default(); yearly_rows(&monthly).len()],
+        monthly,
         yearly: Vec::new(),
     };
     for series in accounts
@@ -383,11 +386,22 @@ fn total_of<'a>(
             sum.contributions += row.contributions;
             sum.interest += row.interest;
         }
+        for (sum, &flow) in total.flows.iter_mut().zip(&series.flows) {
+            sum.add(flow);
+        }
+        for (sum, &flow) in total.yearly_flows.iter_mut().zip(&series.yearly_flows) {
+            sum.add(flow);
+        }
     }
     let rows_are_finite = total.monthly.iter().all(|row| {
         row.balance.is_finite() && row.contributions.is_finite() && row.interest.is_finite()
     });
-    if !(total.start_balance.is_finite() && rows_are_finite) {
+    let flows_are_finite = total
+        .flows
+        .iter()
+        .chain(&total.yearly_flows)
+        .all(|flow| flow.is_finite());
+    if !(total.start_balance.is_finite() && rows_are_finite && flows_are_finite) {
         return Err(ProjectionError::ScenarioNotFinite);
     }
     total.yearly = yearly_rows(&total.monthly);

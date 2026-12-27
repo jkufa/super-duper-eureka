@@ -1,6 +1,7 @@
 use crate::date::CalendarDate;
 use crate::scenario::{
-    ContributionRule, ContributionType, GrowthCadence, GrowthKind, SalaryBasis, Scenario, Timing,
+    ContributionRule, ContributionType, Frequency, GrowthCadence, GrowthKind, Salary, SalaryBasis,
+    Scenario,
 };
 
 const MONTHS_PER_YEAR: i32 = 12;
@@ -28,23 +29,67 @@ pub(super) fn deposit_amount(
         ContributionType::Flat => grown,
         ContributionType::SalaryPercent => {
             let salary = salary_in_year(scenario, date.year());
-            match salary_divisor(rule) {
-                Some(divisor) => (salary / divisor) * (grown / 100.0),
-                None => salary * (grown / 100.0),
-            }
+            salary_share(
+                salary,
+                grown,
+                rule.salary_basis(),
+                rule.timing().frequency(),
+            )
         }
     }
 }
 
-fn salary_divisor(rule: &ContributionRule) -> Option<f64> {
-    match (rule.salary_basis(), rule.timing()) {
-        (SalaryBasis::Monthly, _) | (SalaryBasis::PerContribution, Timing::Monthly(_)) => {
-            Some(12.0)
+impl Frequency {
+    /// Standard annual pay periods. An actual calendar year can contain an extra payday.
+    pub fn periods(self) -> u16 {
+        match self {
+            Self::Once | Self::Annual => 1,
+            Self::Weekly => 52,
+            Self::Biweekly => 26,
+            Self::Semimonthly => 24,
+            Self::Monthly => 12,
         }
-        (SalaryBasis::Biweekly, _) => Some(26.0),
-        (SalaryBasis::Weekly, _) => Some(52.0),
-        (SalaryBasis::Daily, _) => Some(365.0),
-        (SalaryBasis::Annual | SalaryBasis::PerContribution, _) => None,
+    }
+}
+
+impl SalaryBasis {
+    fn divisor(self, frequency: Frequency) -> u16 {
+        match self {
+            Self::Annual => 1,
+            Self::Monthly => 12,
+            Self::Biweekly => 26,
+            Self::Weekly => 52,
+            Self::Daily => 365,
+            Self::PerContribution => frequency.periods(),
+        }
+    }
+
+    pub fn matches_frequency(self, frequency: Frequency) -> bool {
+        self.divisor(frequency) == frequency.periods()
+    }
+}
+
+fn salary_share(salary: f64, percent: f64, basis: SalaryBasis, frequency: Frequency) -> f64 {
+    (salary / f64::from(basis.divisor(frequency))) * (percent / 100.0)
+}
+
+impl Salary {
+    /// Dollars per deposit and for a standard year at base pay, before raises or growth.
+    pub fn contribution_preview(
+        self,
+        percent: f64,
+        basis: SalaryBasis,
+        frequency: Frequency,
+    ) -> Option<(f64, f64)> {
+        if !percent.is_finite()
+            || percent < 0.0
+            || (frequency == Frequency::Once && basis == SalaryBasis::PerContribution)
+        {
+            return None;
+        }
+        let deposit = salary_share(self.annual_base(), percent, basis, frequency);
+        let annual = deposit * f64::from(frequency.periods());
+        annual.is_finite().then_some((deposit, annual))
     }
 }
 

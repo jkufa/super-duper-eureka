@@ -913,3 +913,151 @@ fn deposits_an_annual_rule_only_in_its_month_and_a_one_time_rule_only_on_its_dat
         ]
     );
 }
+
+#[test]
+fn salary_share_follows_paydays_without_resetting_at_month_or_year_boundaries() {
+    let pay = |frequency: &str| {
+        Setup::new(json!([percent_of_salary(
+            "pay",
+            json!({
+                "amount": 12,
+                "salaryBasis": "perContribution",
+                "timing": { "frequency": frequency },
+                "startDate": "2025-12-19",
+            })
+        )]))
+        .with_salary(json!({"annualBase":130_000, "asOf":TODAY}))
+    };
+    for (frequency, count, amount) in [
+        ("weekly", 52, 2_500. * 0.12),
+        ("biweekly", 26, 5_000. * 0.12),
+        ("semimonthly", 24, (130_000.0 / 24.0) * 0.12),
+        ("monthly", 12, (130_000.0 / 12.0) * 0.12),
+    ] {
+        let setup = pay(frequency);
+        let deposits = setup.deposits("2026-01-01", "2027-01-01");
+        assert_eq!(deposits.len(), count, "{frequency}");
+        assert!(deposits.iter().all(|d| d.amount == amount));
+        let scenario = setup.scenario();
+        let rule = &scenario.accounts()[0].contributions()[0];
+        let preview = scenario.salary().contribution_preview(
+            rule.amount(),
+            rule.salary_basis(),
+            rule.timing().frequency(),
+        );
+        assert_eq!(preview, Some((amount, amount * count as f64)));
+        assert!((setup.final_balance("2026-01-01", "2027-01-01") - 15_600.).abs() < 1e-8);
+    }
+    assert_eq!(
+        pay("biweekly").deposits("2027-01-01", "2028-01-01").len(),
+        27
+    );
+    assert_eq!(pay("weekly").deposits("2027-01-01", "2028-01-01").len(), 53);
+    assert_eq!(
+        pay("biweekly").deposits("2026-01-15", "2026-02-27"),
+        [
+            listed("pay", "2026-01-16", 5_000. * 0.12, Bucket::Start),
+            listed("pay", "2026-01-30", 5_000. * 0.12, Bucket::End),
+            listed("pay", "2026-02-13", 5_000. * 0.12, Bucket::Start),
+        ]
+    );
+}
+
+#[test]
+fn twice_monthly_uses_the_fifteenth_and_month_end_with_inclusive_bounds() {
+    for (year, last) in [(2027, 28), (2028, 29)] {
+        let start = format!("{year}-02-15");
+        let end = format!("{year}-02-{last}");
+        let rule = flat_with(
+            "pay",
+            json!({"frequency":"semimonthly"}),
+            json!({"startDate":start,"endDate":end}),
+        );
+        assert_eq!(
+            Setup::new(json!([rule]))
+                .daily()
+                .deposits("2027-01-01", "2028-04-01"),
+            [
+                listed("pay", &start, 100., Bucket::Day(15)),
+                listed("pay", &end, 100., Bucket::Day(last)),
+            ]
+        );
+    }
+}
+
+#[test]
+fn weekly_growth_and_cutoffs_follow_the_first_payday() {
+    let rule = flat_with(
+        "pay",
+        json!({"frequency":"weekly"}),
+        json!({
+            "startDate":"2028-01-25","endDate":"2028-03-07",
+            "growth":{"type":"flat","cadence":"monthly","amount":10}
+        }),
+    );
+    assert_eq!(
+        Setup::new(json!([rule]))
+            .daily()
+            .deposits("2028-02-22", "2028-03-31"),
+        [
+            listed("pay", "2028-02-22", 100., Bucket::Day(22)),
+            listed("pay", "2028-02-29", 110., Bucket::Day(29)),
+            listed("pay", "2028-03-07", 110., Bucket::Day(7)),
+        ]
+    );
+}
+
+#[test]
+fn salary_preview_accepts_zero_and_rejects_invalid_shares_and_overflow() {
+    use crate::scenario::{Frequency, SalaryBasis};
+    let salary = Setup::new(json!([]))
+        .with_salary(json!({"annualBase":130_000, "asOf":TODAY}))
+        .scenario()
+        .salary();
+    let monthly = |percent| {
+        salary.contribution_preview(percent, SalaryBasis::PerContribution, Frequency::Monthly)
+    };
+    assert_eq!(monthly(0.), Some((0., 0.)));
+    for share in [-0.01, f64::NAN, f64::INFINITY, f64::MAX] {
+        assert_eq!(monthly(share), None);
+    }
+    assert_eq!(
+        salary.contribution_preview(12., SalaryBasis::PerContribution, Frequency::Once),
+        None
+    );
+    assert_eq!(
+        salary.contribution_preview(12., SalaryBasis::Annual, Frequency::Once),
+        Some((15_600., 15_600.))
+    );
+}
+
+#[test]
+fn interval_deposits_begin_on_the_first_payday_even_when_the_range_starts_earlier() {
+    for frequency in ["weekly", "biweekly"] {
+        let rule = flat_with(
+            "pay",
+            json!({"frequency":frequency}),
+            json!({"startDate":"2026-03-25","endDate":"2026-03-25"}),
+        );
+        let setup = Setup::new(json!([rule]));
+        assert!(setup.deposits(TODAY, "2026-03-25").is_empty());
+        assert_eq!(
+            setup.deposits(TODAY, "2026-04-30"),
+            [listed("pay", "2026-03-25", 100., Bucket::End)]
+        );
+    }
+}
+
+#[test]
+fn february_fifteenth_earns_monthly_interest_only_in_leap_years() {
+    let setup = Setup::new(json!([flat("pay", json!({"frequency":"semimonthly"}))]));
+    for (year, last, bucket) in [(2027, 28, Bucket::End), (2028, 29, Bucket::Start)] {
+        assert_eq!(
+            setup.deposits(&format!("{year}-02-01"), &format!("{year}-03-01")),
+            [
+                listed("pay", &format!("{year}-02-15"), 100., bucket),
+                listed("pay", &format!("{year}-02-{last}"), 100., Bucket::End)
+            ]
+        );
+    }
+}

@@ -96,6 +96,9 @@ fn placement() -> impl Strategy<Value = Option<&'static str>> {
 fn timing(as_of: CalendarDate, end: CalendarDate) -> impl Strategy<Value = Value> {
     let around = date_between(shifted(as_of, -6, 1), shifted(end, 6, 1));
     prop_oneof![
+        Just(json!({"frequency":"weekly"})),
+        Just(json!({"frequency":"biweekly"})),
+        Just(json!({"frequency":"semimonthly"})),
         around.prop_map(|on| json!({ "frequency": "oneTime", "on": text(on) })),
         (optional(1_i8..=31), placement()).prop_map(|(day, placement)| {
             let mut timing = json!({ "frequency": "monthly" });
@@ -154,7 +157,7 @@ fn rule(as_of: CalendarDate, end: CalendarDate) -> impl Strategy<Value = Value> 
         optional(Just("Rule")),
     )
         .prop_map(
-            |((kind, amount), timing, start, length, growth, basis, enabled, name)| {
+            move |((kind, amount), timing, start, length, growth, basis, enabled, name)| {
                 let mut rule =
                     json!({ "id": "", "type": kind, "amount": amount, "timing": timing });
                 set(&mut rule, "name", name.map(Value::from));
@@ -164,6 +167,12 @@ fn rule(as_of: CalendarDate, end: CalendarDate) -> impl Strategy<Value = Value> 
                 }
                 set(&mut rule, "enabled", enabled.map(Value::from));
                 if recurring {
+                    let frequency = &rule["timing"]["frequency"];
+                    let start = if frequency == "weekly" || frequency == "biweekly" {
+                        Some(start.unwrap_or(as_of))
+                    } else {
+                        start
+                    };
                     set(&mut rule, "startDate", start.map(|date| json!(text(date))));
                     if let (Some(start), Some((months, day))) = (start, length) {
                         let end_date = shifted(start, months, day).max(start);

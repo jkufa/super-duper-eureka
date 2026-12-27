@@ -110,7 +110,7 @@ pub(super) struct InterestFile {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields, remote = "Self")]
-pub(super) struct SalaryFile {
+pub struct SalaryFile {
     pub(super) annual_base: Finite,
     #[serde(default, deserialize_with = "present")]
     pub(super) annual_raise_rate: Option<f64>,
@@ -126,8 +126,11 @@ pub(super) struct AccountFile {
     pub(super) kind: AccountKind,
     pub(super) included: bool,
     pub(super) balance: Finite,
-    /// `YYYY-MM-DD`. The balance is true at the start of this day.
+    /// `YYYY-MM-DD`. The first day of interest on the reported balance.
     pub(super) balance_as_of: String,
+    /// True if deposits on the as-of day are already reflected. Defaults to false.
+    #[serde(default, deserialize_with = "present")]
+    pub(super) balance_includes_deposits: Option<bool>,
     #[serde(default, deserialize_with = "present")]
     pub(super) annual_rate: Option<f64>,
     pub(super) contributions: Vec<ContributionRuleFile>,
@@ -192,6 +195,9 @@ pub(super) enum TimingFile {
         /// `YYYY-MM-DD`.
         on: String,
     },
+    Weekly {},
+    Biweekly {},
+    Semimonthly {},
     Monthly {
         #[serde(default, deserialize_with = "present")]
         day: Option<Finite>,

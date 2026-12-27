@@ -1,0 +1,27 @@
+[package]
+name = "retirement-app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+gpui-kit = { version = "=0.13.0", default-features = false, features = ["gpui-pre", "component", "assets"] }
+jiff = { workspace = true, features = ["std", "tz-system", "tzdb-zoneinfo"] }
+retirement-core = { path = "../core" }
+retirement-sync = { path = "../sync" }
+serde.workspace = true
+uuid = { version = "1.29", features = ["v4"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "json"] }
+serde_json = { workspace = true, features = ["float_roundtrip"] }
+
+[dev-dependencies]
+gpui-kit = { version = "=0.13.0", default-features = false, features = ["test-support"] }
+
+[features]
+screens = ["gpui-kit/test-support"]
+mosaic-preview = ["screens"]

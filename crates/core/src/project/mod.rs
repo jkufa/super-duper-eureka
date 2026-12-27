@@ -59,6 +59,32 @@ impl MonthlyRow {
     }
 }
 
+/// What one month or year added on its own, never a difference of running totals.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct PeriodFlow {
+    contributions: f64,
+    interest: f64,
+}
+
+impl PeriodFlow {
+    fn add(&mut self, other: Self) {
+        self.contributions += other.contributions;
+        self.interest += other.interest;
+    }
+
+    fn is_finite(self) -> bool {
+        self.contributions.is_finite() && self.interest.is_finite()
+    }
+
+    pub fn contributions(self) -> f64 {
+        self.contributions
+    }
+
+    pub fn interest(self) -> f64 {
+        self.interest
+    }
+}
+
 /// The figures at the end of a calendar year's last counted segment.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -108,13 +134,17 @@ pub struct Series {
     total_contributions: f64,
     total_interest: f64,
     monthly: Vec<MonthlyRow>,
+    #[serde(skip)]
+    flows: Vec<PeriodFlow>,
     yearly: Vec<YearlyRow>,
+    #[serde(skip)]
+    yearly_flows: Vec<PeriodFlow>,
 }
 
 impl Series {
     /// The totals and the yearly rows come from the last monthly row of each year. With no rows,
     /// the final balance is the start balance and the totals are 0.
-    fn new(start_balance: f64, monthly: Vec<MonthlyRow>) -> Self {
+    fn new(start_balance: f64, monthly: Vec<MonthlyRow>, flows: Vec<PeriodFlow>) -> Self {
         let last = monthly.last().copied();
         Self {
             start_balance,
@@ -122,7 +152,9 @@ impl Series {
             total_contributions: last.map_or(0.0, MonthlyRow::contributions),
             total_interest: last.map_or(0.0, MonthlyRow::interest),
             yearly: yearly_rows(&monthly),
+            yearly_flows: yearly_flows(&monthly, &flows),
             monthly,
+            flows,
         }
     }
 
@@ -148,9 +180,19 @@ impl Series {
         &self.monthly
     }
 
+    /// One flow per monthly row, in the same order.
+    pub fn flows(&self) -> &[PeriodFlow] {
+        &self.flows
+    }
+
     /// One row per calendar year in the range, at its last counted segment.
     pub fn yearly(&self) -> &[YearlyRow] {
         &self.yearly
+    }
+
+    /// One flow per yearly row, in the same order.
+    pub fn yearly_flows(&self) -> &[PeriodFlow] {
+        &self.yearly_flows
     }
 }
 
@@ -161,6 +203,21 @@ fn yearly_rows(monthly: &[MonthlyRow]) -> Vec<YearlyRow> {
         .enumerate()
         .filter(|&(index, row)| row.month == LAST_MONTH || Some(index) == last_index)
         .map(|(_, &row)| row.into())
+        .collect()
+}
+
+/// Adds each year's months from 0, the way the running totals add the whole range.
+fn yearly_flows(monthly: &[MonthlyRow], flows: &[PeriodFlow]) -> Vec<PeriodFlow> {
+    monthly
+        .chunk_by(|a, b| a.year == b.year)
+        .scan(flows, |rest, year| {
+            let (months, later) = rest.split_at(year.len());
+            *rest = later;
+            Some(months.iter().fold(PeriodFlow::default(), |mut sum, &flow| {
+                sum.add(flow);
+                sum
+            }))
+        })
         .collect()
 }
 
@@ -175,17 +232,25 @@ pub(crate) fn project_account<'a>(
     opening_balance: f64,
     annual_rate: f64,
 ) -> Result<Series, ProjectionError<'a>> {
-    let monthly = compound_range(scenario, account, from, to, opening_balance, annual_rate)?
-        .iter()
-        .map(|compounded| MonthlyRow {
-            year: compounded.month.from().year(),
-            month: compounded.month.from().month(),
-            balance: compounded.result.balance(),
-            contributions: compounded.total_contributions,
-            interest: compounded.total_interest,
-        })
-        .collect();
-    Ok(Series::new(opening_balance, monthly))
+    let (monthly, flows) =
+        compound_range(scenario, account, from, to, opening_balance, annual_rate)?
+            .iter()
+            .map(|compounded| {
+                let row = MonthlyRow {
+                    year: compounded.month.from().year(),
+                    month: compounded.month.from().month(),
+                    balance: compounded.result.balance(),
+                    contributions: compounded.total_contributions,
+                    interest: compounded.total_interest,
+                };
+                let flow = PeriodFlow {
+                    contributions: compounded.result.contributions(),
+                    interest: compounded.result.interest(),
+                };
+                (row, flow)
+            })
+            .unzip();
+    Ok(Series::new(opening_balance, monthly, flows))
 }
 
 /// One month's segment of a range and what compounding it did.

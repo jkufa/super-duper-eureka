@@ -924,3 +924,81 @@ fn reads_each_optional_number_present_or_absent() {
         (0.0, 0.0, None)
     );
 }
+
+#[test]
+fn reported_balances_only_skip_deposits_on_the_as_of_date_when_explicit() {
+    use crate::project::project_scenario;
+    let today = CalendarDate::parse("2026-12-13").unwrap();
+    let mut input = json!({
+        "version":1,"endDate":"2027-02-01",
+        "interest":{"annualRate":0},
+        "salary":{"annualBase":0,"asOf":"2026-12-13"},
+        "accounts":[{"id":"work","name":"Work","included":true,"kind":"pretax",
+            "balanceAsOf":"2026-12-12","balance":10500,
+            "contributions":[{"id":"save","type":"flat","amount":500,
+                "timing":{"frequency":"monthly","day":12},
+                "startDate":"2026-12-12","growth":{"type":"flat","amount":5,"cadence":"monthly"}}]}]
+    });
+    for included in [None, Some(false), Some(true)] {
+        if let Some(value) = included {
+            input["accounts"][0]["balanceIncludesDeposits"] = json!(value);
+        }
+        for compounding in ["monthly", "daily"] {
+            input["interest"]["compounding"] = json!(compounding);
+            let scenario =
+                Scenario::parse(ScenarioFile::deserialize(&input).unwrap(), today).unwrap();
+            let result = project_scenario(&scenario).unwrap();
+            let total = result.bands().baseline().total();
+            assert_eq!(
+                scenario.accounts()[0].balance_includes_deposits(),
+                included.unwrap_or(false)
+            );
+            assert_eq!(
+                total.start_balance(),
+                if included == Some(true) {
+                    10500.
+                } else {
+                    11000.
+                }
+            );
+            assert_eq!(total.total_contributions(), 505.);
+        }
+    }
+    input["accounts"][0]["balanceIncludesDeposits"] = Value::Null;
+    assert!(ScenarioFile::deserialize(&input).is_err());
+}
+
+#[test]
+fn payroll_schedules_reject_custom_days_and_require_an_anchor_for_week_intervals() {
+    for (name, frequency) in [
+        ("weekly", super::Frequency::Weekly),
+        ("biweekly", super::Frequency::Biweekly),
+        ("semimonthly", super::Frequency::Semimonthly),
+    ] {
+        let mut file = valid_file();
+        let rule = &mut file["accounts"][0]["contributions"][0];
+        remove(rule, "salaryBasis");
+        rule["timing"] = json!({"frequency":name});
+        let unanchored = read(file.clone()).unwrap();
+        if frequency == super::Frequency::Semimonthly {
+            let scenario = parse(unanchored).unwrap();
+            assert_eq!(deferral(&scenario).start_date(), None);
+        } else {
+            expect_error(
+                unanchored,
+                "missing_first_payday",
+                Some("k401"),
+                Some("deferral"),
+            );
+        }
+        file["accounts"][0]["contributions"][0]["startDate"] = json!(TODAY);
+        let scenario = parse(read(file.clone()).unwrap()).unwrap();
+        let rule = deferral(&scenario);
+        assert_eq!(rule.timing().frequency(), frequency);
+        assert_eq!(rule.salary_basis(), SalaryBasis::PerContribution);
+        assert_eq!(rule.start_date(), Some(date(TODAY)));
+        assert_eq!(rule.end_date(), None);
+        file["accounts"][0]["contributions"][0]["timing"]["day"] = json!(1);
+        assert!(read(file).is_err());
+    }
+}

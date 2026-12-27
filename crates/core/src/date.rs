@@ -40,6 +40,10 @@ impl CalendarDate {
         self.0.day()
     }
 
+    pub(crate) fn days_since(self, earlier: Self) -> i32 {
+        self.0.since(earlier.0)
+    }
+
     pub(crate) fn days_in_month(self) -> i8 {
         self.0.days_in_month()
     }

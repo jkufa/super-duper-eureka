@@ -183,66 +183,82 @@ fn month_deposits<'a>(
     let compounding = scenario.interest().compounding();
     let mut deposits = Vec::new();
     for rule in account.contributions().iter().filter(|rule| rule.enabled()) {
-        let Some(date) = deposit_date(rule, from).filter(|date| (from..to).contains(date)) else {
-            continue;
-        };
-        let amount = amount::deposit_amount(scenario, rule, date);
-        if !amount.is_finite() {
-            return Err(ProjectionError::NotFinite {
-                account: account.id(),
-            });
-        }
-        if amount != 0.0 {
-            deposits.push(Deposit {
-                rule_id: rule.id(),
-                date,
-                amount,
-                bucket: deposit_bucket(rule.timing(), date, compounding),
-            });
+        for date in deposit_dates(rule, from, to) {
+            if account.balance_includes_deposits() && date == account.balance_as_of() {
+                continue;
+            }
+            let amount = amount::deposit_amount(scenario, rule, date);
+            if !amount.is_finite() {
+                return Err(ProjectionError::NotFinite {
+                    account: account.id(),
+                });
+            }
+            if amount != 0.0 {
+                deposits.push(Deposit {
+                    rule_id: rule.id(),
+                    date,
+                    amount,
+                    bucket: deposit_bucket(rule.timing(), date, compounding),
+                });
+            }
         }
     }
     Ok(deposits)
 }
 
-/// `in_month` is any day of the month.
-fn deposit_date(rule: &ContributionRule, in_month: CalendarDate) -> Option<CalendarDate> {
-    let (day, placement) = match rule.timing() {
-        Timing::OneTime(on) => {
-            let same_month = on.year() == in_month.year() && on.month() == in_month.month();
-            return same_month.then_some(on);
-        }
-        Timing::Annual(timing) if timing.month() != in_month.month() => return None,
-        Timing::Annual(timing) => (timing.day(), timing.placement()),
-        Timing::Monthly(timing) => (timing.day(), timing.placement()),
+fn deposit_dates(
+    rule: &ContributionRule,
+    from: CalendarDate,
+    to: CalendarDate,
+) -> impl Iterator<Item = CalendarDate> {
+    let last = from.days_in_month();
+    let first = from.with_day_clamped(1);
+    let payday = |anchor: CalendarDate, interval: i32| {
+        let offset = anchor.days_since(first).rem_euclid(interval);
+        (Some(1 + offset as i8), Some(interval as i8))
     };
-    let day = day.unwrap_or(match placement {
-        Placement::Start => 1,
-        Placement::End => in_month.days_in_month(),
-    });
-    let date = in_month.with_day_clamped(day);
-    let after_start = rule.start_date().is_none_or(|start| date >= start);
-    let before_end = rule.end_date().is_none_or(|end| date <= end);
-    (after_start && before_end).then_some(date)
+    let single = |day: Option<i8>, placement: Placement| {
+        let day = day.unwrap_or(match placement {
+            Placement::Start => 1,
+            Placement::End => last,
+        });
+        (Some(day.min(last)), None)
+    };
+    let (day, step) = match rule.timing() {
+        Timing::OneTime(on) if (from..to).contains(&on) => (Some(on.day()), None),
+        Timing::Weekly(days) => payday(days.first(), 7),
+        Timing::Biweekly(days) => payday(days.first(), 14),
+        Timing::Semimonthly(_) => (Some(15), Some(last - 15)),
+        Timing::Annual(timing) if timing.month() == from.month() => {
+            single(timing.day(), timing.placement())
+        }
+        Timing::Monthly(timing) => single(timing.day(), timing.placement()),
+        Timing::Annual(_) | Timing::OneTime(_) => (None, None),
+    };
+    iter::successors(day, move |day| {
+        step.map(|step| day + step).filter(|next| *next <= last)
+    })
+    .map(move |day| from.with_day_clamped(day))
+    .filter(move |&date| {
+        (from..to).contains(&date)
+            && rule.start_date().is_none_or(|start| date >= start)
+            && rule.end_date().is_none_or(|end| date <= end)
+    })
 }
 
 fn deposit_bucket(timing: Timing, date: CalendarDate, compounding: Compounding) -> Bucket {
-    let (day, placement) = match timing {
-        Timing::OneTime(_) => {
-            return match compounding {
-                Compounding::Daily => Bucket::Day(date.day()),
-                Compounding::Monthly => Bucket::Start,
-            };
-        }
-        Timing::Monthly(timing) => (timing.day(), timing.placement()),
-        Timing::Annual(timing) => (timing.day(), timing.placement()),
-    };
-    match (day, compounding) {
-        (None, _) => placement.into(),
-        (Some(_), Compounding::Daily) => Bucket::Day(date.day()),
-        (Some(_), Compounding::Monthly) if date.day() <= (date.days_in_month() + 1) / 2 => {
-            Bucket::Start
-        }
-        (Some(_), Compounding::Monthly) => Bucket::End,
+    match timing {
+        Timing::OneTime(_) => match compounding {
+            Compounding::Daily => Bucket::Day(date.day()),
+            Compounding::Monthly => Bucket::Start,
+        },
+        Timing::Monthly(timing) if timing.day().is_none() => timing.placement().into(),
+        Timing::Annual(timing) if timing.day().is_none() => timing.placement().into(),
+        _ => match compounding {
+            Compounding::Daily => Bucket::Day(date.day()),
+            Compounding::Monthly if date.day() <= (date.days_in_month() + 1) / 2 => Bucket::Start,
+            Compounding::Monthly => Bucket::End,
+        },
     }
 }
 

@@ -1,0 +1,8 @@
+# Native retirement planner · 2026-12-13
+
+- Built the macOS app on GPUI Kit 0.13.0. It owns one private, atomically replaced plan. The example uses a separate in-memory copy. The CLI and app share the same engine. No golden fixture was regenerated.
+- SnapTrade Personal uses signed root-path requests. The client stores the key in Keychain, opens a read-only browser session and reads USD net values. Synthetic HTTP tests use a loopback service. Follow [the sync guide](../../crates/sync/README.md) for the protocol and sources.
+- Review turned up two possible double counts. Where SnapTrade provides a stable institution account ID, a digest identifies duplicates across logins. Relinking preserves local rules. When two links later resolve to one identity, at most one stays included. A same-day deposit can already be in a snapshot, so linked accounts default to skipping it. The choice is editable and resets on a new fetch day.
+- The planner checks the date before applying deferred reports and on write completion. Window close waits for plan or credential writes. Disabled connections have their own repair buttons. A pending browser connection keeps polling while sign-in finishes. Authentication failures prevent key replacement.
+- GPUI interaction tests exercise confirmation focus, separate contribution growth units, pay bases, failed saves, midnight rollover and refresh during editing. Use `just screens` on a Mac to capture seven synthetic screens through the native Metal renderer without granting Screen Recording.
+- `just check` passed 302 tests with the opt-in golden publisher skipped. The local bundle uses an ad hoc signature. End-to-end verification of live authorization and provider data depends on the owner's login.

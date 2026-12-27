@@ -494,6 +494,14 @@ fn exits_2_with_the_error_object_for_an_invalid_scenario() -> TestResult {
             json!({ "code": "as_of_in_future", "accountId": "roth" }),
         ),
         (
+            "missing first payday with a rule id",
+            edited("payday", |file| {
+                file["accounts"][0]["contributions"][0]["timing"] = json!({"frequency":"biweekly"});
+            })?,
+            vec![],
+            json!({ "code": "missing_first_payday", "accountId": "401k", "ruleId": "401k-salary" }),
+        ),
+        (
             "invalid_day with a rule id",
             edited("day", |file| {
                 file["accounts"][1]["contributions"][0]["timing"]["day"] = json!(32);

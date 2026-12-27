@@ -7,8 +7,20 @@ yanked = "deny"
 
 [licenses]
 version = 2
-allow = ["MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Unicode-3.0", "Zlib"]
+allow = ["MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Unicode-3.0", "Zlib", "0BSD", "BSL-1.0", "CC0-1.0"]
 confidence-threshold = 0.8
+
+[[licenses.exceptions]]
+crate = "cbindgen"
+allow = ["MPL-2.0"]
+
+[[licenses.exceptions]]
+crate = "dwrote"
+allow = ["MPL-2.0"]
+
+[[licenses.exceptions]]
+crate = "option-ext"
+allow = ["MPL-2.0"]
 
 [licenses.private]
 ignore = true
@@ -18,15 +30,8 @@ multiple-versions = "warn"
 wildcards = "deny"
 allow-wildcard-paths = true
 deny = [
-  { crate = "jiff", wrappers = [
-    "retirement-cli"
-  ], reason = "core uses jiff-core; only the CLI reads the clock" }
+  { crate = "jiff", wrappers = ["retirement-cli", "retirement-app", "retirement-sync", "gpui-pre", "gpui-component", "gpui-base"], reason = "Only application and I/O crates can read the clock" }
 ]
-
-[[bans.features]]
-crate = "proptest"
-deny = ["std", "fork", "timeout", "handle-panics", "hardware-rng"]
-reason = "these read the OS random source, PROPTEST_* variables, the clock or files; core's properties use a fixed seed and no failure file"
 
 [sources]
 unknown-registry = "deny"

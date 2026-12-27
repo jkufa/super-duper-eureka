@@ -1,0 +1,52 @@
+[
+  {
+    "from": "2026-02-01",
+    "to": "2026-03-01",
+    "days": 28,
+    "daysInMonth": 28,
+    "daysInYear": 365,
+    "balanceStart": 0.0,
+    "balanceEnd": 2960.0,
+    "contributions": 2480.0,
+    "interest": 480.0,
+    "annualRate": 4095.0,
+    "deposits": [
+      {
+        "ruleId": "weekly",
+        "date": "2026-02-20",
+        "amount": 240.0,
+        "bucket": "end"
+      },
+      {
+        "ruleId": "weekly",
+        "date": "2026-02-27",
+        "amount": 240.0,
+        "bucket": "end"
+      },
+      {
+        "ruleId": "biweekly",
+        "date": "2026-02-02",
+        "amount": 480.0,
+        "bucket": "start"
+      },
+      {
+        "ruleId": "biweekly",
+        "date": "2026-02-16",
+        "amount": 480.0,
+        "bucket": "end"
+      },
+      {
+        "ruleId": "semimonthly",
+        "date": "2026-02-15",
+        "amount": 520.0,
+        "bucket": "end"
+      },
+      {
+        "ruleId": "semimonthly",
+        "date": "2026-02-28",
+        "amount": 520.0,
+        "bucket": "end"
+      }
+    ]
+  }
+]

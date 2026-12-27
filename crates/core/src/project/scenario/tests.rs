@@ -9,7 +9,7 @@ use crate::fixture::{
     Segment, Setup, date, doubling_daily_rate, flat, monthly, monthly_end, one_time, segments,
     traced_deposit,
 };
-use crate::project::{MonthlyRow, ProjectionError, Series, YearlyRow};
+use crate::project::{MonthlyRow, PeriodFlow, ProjectionError, Series, YearlyRow};
 use crate::scenario::Scenario;
 use crate::schedule::Bucket;
 
@@ -24,6 +24,13 @@ fn month_row(year: i16, month: i8, balance: f64, contributions: f64, interest: f
         year,
         month,
         balance,
+        contributions,
+        interest,
+    }
+}
+
+fn flow(contributions: f64, interest: f64) -> PeriodFlow {
+    PeriodFlow {
         contributions,
         interest,
     }
@@ -63,7 +70,9 @@ fn unweighted(total: &WeightedSeries) -> Series {
         total_contributions: total.total_contributions(),
         total_interest: total.total_interest(),
         monthly: total.monthly().to_vec(),
+        flows: total.flows().to_vec(),
         yearly: total.yearly().iter().map(|row| row.row()).collect(),
+        yearly_flows: total.yearly_flows().to_vec(),
     }
 }
 
@@ -213,7 +222,9 @@ mod a_stale_account {
                     month_row(2026, 11, 10_652.5, 10.0, 3547.5),
                     month_row(2026, 12, 21_515.0, 120.0, 14_300.0),
                 ],
+                flows: vec![flow(10.0, 3547.5), flow(110.0, 10_752.5)],
                 yearly: vec![year_row(2026, 21_515.0, 120.0, 14_300.0)],
+                yearly_flows: vec![flow(120.0, 14_300.0)],
             }
         );
         assert_eq!(
@@ -301,6 +312,71 @@ mod a_stale_account {
 
 mod accounts_and_the_total {
     use super::*;
+
+    #[test]
+    fn keeps_each_month_flow_exact_when_the_running_total_rounds_it() {
+        let scenario = Setup::new(
+            "2026-01-01",
+            "2026-03-01",
+            vec![json!({
+                "id": "a",
+                "contributions": [
+                    one_time("first", 500.04, "2026-01-15"),
+                    one_time("second", 99.5, "2026-02-15"),
+                ]
+            })],
+        )
+        .scenario();
+        let projection = project(&scenario);
+        let baseline = projection.bands().baseline();
+        let account = only_account(baseline.accounts()).series();
+
+        for (monthly, flows) in [
+            (account.monthly(), account.flows()),
+            (baseline.total().monthly(), baseline.total().flows()),
+        ] {
+            assert_ne!(
+                monthly[1].contributions() - monthly[0].contributions(),
+                99.5
+            );
+            let contributions: Vec<f64> = flows.iter().map(|flow| flow.contributions()).collect();
+            assert_eq!(contributions, [500.04, 99.5]);
+        }
+    }
+
+    #[test]
+    fn gives_a_year_the_total_of_a_projection_that_starts_with_it() {
+        let account = |id: &str, january: f64, february: f64| {
+            json!({
+                "id": id,
+                "contributions": [
+                    one_time(&format!("{id}-january"), january, "2027-01-15"),
+                    one_time(&format!("{id}-february"), february, "2027-02-15"),
+                ]
+            })
+        };
+        let accounts = || vec![account("a", 12.5, 11.11), account("b", 21.02, 54.87)];
+        let earlier = Setup::new("2026-12-01", "2027-03-01", accounts()).scenario();
+        let january = Setup::new("2027-01-01", "2027-03-01", accounts()).scenario();
+        let flows = project(&earlier)
+            .bands()
+            .baseline()
+            .total()
+            .yearly_flows()
+            .to_vec();
+
+        assert_eq!(flows[0].contributions(), 0.0);
+        assert_eq!(flows[1].contributions(), 99.5);
+        assert_eq!(
+            flows[1].contributions(),
+            project(&january)
+                .bands()
+                .baseline()
+                .total()
+                .total_contributions()
+        );
+        assert_ne!((12.5 + 21.02) + (11.11 + 54.87), 99.5);
+    }
 
     #[test]
     fn adds_a_month_of_deposits_to_the_running_contributions_as_one_total_1e16_plus_2_not_1e16_plus_1_plus_1()
@@ -519,7 +595,9 @@ mod accounts_and_the_total {
                         month_row(2026, 12, 0.0, 0.0, 0.0),
                         month_row(2027, 1, 0.0, 0.0, 0.0),
                     ],
+                    flows: vec![flow(0.0, 0.0); 3],
                     yearly: vec![year_row(2026, 0.0, 0.0, 0.0), year_row(2027, 0.0, 0.0, 0.0)],
+                    yearly_flows: vec![flow(0.0, 0.0); 2],
                 }
             );
             let rates: Vec<Option<f64>> = total
@@ -968,6 +1046,30 @@ mod traces {
                     }),
                 ],
             )
+        }
+    }
+
+    #[test]
+    fn matches_each_projected_flow_to_its_trace_segment_in_both_modes_and_all_three_bands() {
+        for compounding in ["monthly", "daily"] {
+            let scenario = mixed_setup(compounding, 0.055).scenario();
+            let projection = project(&scenario);
+            for band in BANDS {
+                let accounts = match band {
+                    Band::Baseline => projection.bands().baseline().accounts(),
+                    Band::Positive => projection.bands().positive().accounts(),
+                    Band::Negative => projection.bands().negative().accounts(),
+                };
+                for account in accounts {
+                    let traced: Vec<_> = trace(&scenario, account.account_id().as_str(), band)
+                        .iter()
+                        .skip_while(|segment| segment.from != "2026-11-16")
+                        .map(|segment| flow(segment.contributions, segment.interest))
+                        .collect();
+                    assert_eq!(account.series().flows(), traced, "{compounding} {band:?}");
+                    assert_eq!(traced.len(), account.series().monthly().len());
+                }
+            }
         }
     }
 

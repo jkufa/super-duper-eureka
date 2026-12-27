@@ -58,6 +58,10 @@ pub enum ScenarioError {
     DuplicateId(Subject),
     #[error("invalid_day in rule {rule} of account {account}: no such day or month")]
     InvalidDay { account: AccountId, rule: RuleId },
+    #[error(
+        "missing_first_payday in rule {rule} of account {account}: weekly and biweekly deposits need a start date"
+    )]
+    MissingFirstPayday { account: AccountId, rule: RuleId },
     #[error("growth_without_start in rule {rule} of account {account}: growth needs a start date")]
     GrowthWithoutStart { account: AccountId, rule: RuleId },
     #[error("growth_on_one_time in rule {rule} of account {account}: a one-time rule cannot grow")]
@@ -72,7 +76,6 @@ pub enum ScenarioError {
 }
 
 impl ScenarioError {
-    /// The same code the TypeScript engine reported.
     pub fn code(&self) -> &'static str {
         match self {
             Self::UnsupportedVersion => "unsupported_version",
@@ -84,6 +87,7 @@ impl ScenarioError {
             Self::NegativeAmount(_) => "negative_amount",
             Self::DuplicateId(_) => "duplicate_id",
             Self::InvalidDay { .. } => "invalid_day",
+            Self::MissingFirstPayday { .. } => "missing_first_payday",
             Self::GrowthWithoutStart { .. } => "growth_without_start",
             Self::GrowthOnOneTime { .. } => "growth_on_one_time",
             Self::RuleEndBeforeStart { .. } => "rule_end_before_start",
@@ -101,6 +105,7 @@ impl ScenarioError {
             Self::AsOfInFuture { account }
             | Self::NegativeBalance { account }
             | Self::InvalidDay { account, .. }
+            | Self::MissingFirstPayday { account, .. }
             | Self::GrowthWithoutStart { account, .. }
             | Self::GrowthOnOneTime { account, .. }
             | Self::RuleEndBeforeStart { account, .. }
@@ -119,6 +124,7 @@ impl ScenarioError {
             | Self::NegativeAmount(subject)
             | Self::DuplicateId(subject) => subject.rule_id(),
             Self::InvalidDay { rule, .. }
+            | Self::MissingFirstPayday { rule, .. }
             | Self::GrowthWithoutStart { rule, .. }
             | Self::GrowthOnOneTime { rule, .. }
             | Self::RuleEndBeforeStart { rule, .. }

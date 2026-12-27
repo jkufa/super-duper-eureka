@@ -742,7 +742,7 @@ For PR review agents only. Orchestration and implementation agents do not read t
 - What: Monthly cumulative contributions add the segment total, which is the start-bucket sum plus the end-bucket sum. Adding those two bucket sums onto the running total instead left all 182 lib tests passing. A one-time deposit of 1e16 on 2026-01-15, then 1 on 2026-02-01 and 1 on 2026-02-28, rate 0, today 2026-01-01, end 2026-03-01: both CLIs report February contributions of 10000000000000002. Adding the February amounts onto the January total one at a time yields 10000000000000000.
 - Better: Pin that February contributions figure through `project_scenario`.
 - Seen before: 2026-11-28, spec 4, a float test still passes after the formula is rearranged
-- Promoted: yes, the float-formula guideline in AGENTS.md
+- Promoted: yes, the float-formula guideline in AGENTS.md and the period flow guideline in crates/app/AGENTS.md
 
 ### 2026-11-28, spec 4, std and unix socket bans still miss sibling calls
 
@@ -854,7 +854,7 @@ For PR review agents only. Orchestration and implementation agents do not read t
 - What: Before #33, two callers supplied different account generators. `rg 'scenario_with\('` now finds one caller, `cases_of`, which always builds the same boxed account strategy with a different length range.
 - Better: Pass the length range to the scenario generator and construct the account strategy there.
 - Seen before: no
-- Promoted: no
+- Promoted: yes, the concrete call site guideline in AGENTS.md
 
 ### 2026-11-28, spec 4 part G, the golden writer's explicit unlock is not what the tests fail on
 
@@ -879,3 +879,165 @@ For PR review agents only. Orchestration and implementation agents do not read t
 - Better: Ban `std::thread::park_timeout` beside `std::thread::sleep`. Keep runner construction in `crate::arbitrary::check`.
 - Seen before: 2026-11-28, spec 4, std and unix socket bans still miss sibling calls
 - Promoted: yes, the clock-ban guideline in AGENTS.md
+
+### 2026-12-13, spec 5, changing contribution type reinterprets the growth amount
+
+- Where: `crates/app/src/editor/rule.rs:306,379`
+- What: A single growth input retains 100 when a fixed deposit growing by $100 per year becomes a 5% salary deposit. Pressing Enter in the share field saves 100 percentage points of annual growth. A GPUI test with the example salary produced monthly deposits of $458.33 and $9,913.75 one year apart.
+- Better: Keep separate drafts for dollars, percentages and percentage points, or require a fresh value after a unit change. Test switching type followed immediately by Enter.
+- Seen before: no
+- Promoted: no
+
+### 2026-12-13, spec 5, a confirmation leaves keyboard access to the underlying plan
+
+- Where: `crates/app/src/view.rs:258,365`
+- What: Mouse occlusion leaves the background in the tab sequence. A GPUI test opened Delete on a contribution, moved focus to Pause with Shift-Tab and pressed Space. The contribution was paused and the confirmation closed.
+- Better: Move focus to Cancel, trap focus in the dialog and handle Escape. Exercise forward and backward tabbing and activation while the dialog is open.
+- Seen before: no
+- Promoted: no
+
+### 2026-12-13, spec 5, deferred balance update restores a forecast for the previous date
+
+- Where: `crates/app/src/planner.rs:134,276`
+- What: The timer starts a pending save before rolling the date forward. The completion installs its captured forecast after the date has changed. A test ending the plan on the new date saw the expiry error clear and yesterday's forecast reappear.
+- The direct completion in `crates/app/src/connections.rs:218–238` can also consume a post-midnight report before the next timer tick. Core rejects the new date as being in the future. The timer clears the error on reload and the report is no longer pending.
+- Better: Update the date before consuming pending results. Recheck the forecast date on save completion and rebuild when it has changed.
+- Seen before: no
+- Promoted: no
+
+### 2026-12-13, spec 5, contribution summaries omit the salary basis
+
+- Where: `crates/app/src/model.rs`, `Rule::description`
+- What: Monthly deposits of 5% of annual salary and 5% of monthly pay both read “5% of salary monthly”. The amounts differ by a factor of twelve.
+- Better: Show the selected pay basis independently of the deposit frequency and test the description for every basis.
+- Seen before: no
+- Promoted: no
+
+### 2026-12-13, spec 6, two brokerage logins can double a joint balance
+
+- Where: `crates/sync/src/account.rs` in `Identity` and `crates/app/src/model.rs` in `Plan::attach`
+- What: The original import checked only SnapTrade account UUIDs. Two connections can expose one joint Fidelity account under different UUIDs, so adding both rows doubled the included balance.
+- The first digest check covers attachment. When two previously unidentified links acquire the same digest during refresh, both still contribute to the total.
+- Better: Check the stable institution and account identifiers when supplied, retain a digest across launches and offer to relink the existing account. Test two distinct UUIDs for one institution account.
+- Seen before: no
+- Promoted: yes, the identity and balance availability guideline in crates/sync/AGENTS.md
+
+### 2026-12-13, spec 6, an intraday balance can already include the scheduled deposit
+
+- Where: `crates/sync/src/account.rs` in `Client::report_in` and `crates/app/src/model.rs` in `Plan::attach` and `Plan::refresh`
+- What: The original import used the local fetch date as the opening day. With zero interest, a December 12 balance of $10,500 that already includes a $500 one-time deposit on December 12 produced a December 13 opening balance of $11,000 in the CLI.
+- Better: Record whether the balance includes deposits on that date, expose the assumption to the owner and test both choices while retaining later deposits.
+- Seen before: no
+- Promoted: yes, the deposit cutoff guideline in crates/app/AGENTS.md
+
+### 2026-12-13, spec 6, the portal always repairs the first disabled login
+
+- Where: `crates/sync/src/account.rs` in `Client::reconnect_id` and `crates/sync/src/portal.rs` in `url`
+- What: Connect selected the first disabled Fidelity UUID in map order. SnapTrade requires the original login for that repair. A user who lost access to that login could neither repair a different connection nor add a new login through the app.
+- Better: Let the owner choose a disabled connection or start a new connection. Test two disabled logins and a disabled connection without account rows.
+- Seen before: no
+- Promoted: no
+
+### 2026-12-13, spec 5, quitting can interrupt a plan or Keychain write
+
+- Where: `crates/app/src/planner.rs` in `Planner::commit`, `crates/app/src/connections.rs` in `Planner::request` and `crates/app/src/main.rs` in the quit actions
+- What: The window owns the save and key removal tasks. Quit and last-window close can terminate the app before a queued write runs or before the temporary plan replaces the live file. GPUI waits only for registered quit observers.
+- Better: Keep the window and pending writes alive through close and quit. Test an intentionally delayed write, an immediate quit request and reopening the plan. Surface failures while the window is available.
+- Seen before: no
+- Promoted: yes, the native termination guideline in crates/app/AGENTS.md
+
+### 2026-12-13, spec 6, an empty account list loses the portal's pending state
+
+- Where: `crates/app/src/connections.rs` in `finish_request` and `received`, `crates/sync/src/account.rs` in `Client::report_in`
+- What: The first automatic check can run during browser authentication or before SnapTrade publishes a new connection's accounts. An empty report then asks the user to connect again and defers the next check for six hours, even if the connection exists.
+- Better: Distinguish an active connection awaiting data from an unconnected key. Keep the browser and refresh instructions available during setup and test a slow login followed by delayed discovery.
+- Seen before: no
+- Promoted: yes, the portal discovery guideline in crates/app/AGENTS.md
+
+### 2026-12-13, spec 6, account-level authentication failure still permits a key replacement
+
+- Where: `crates/app/src/connections.rs` in `Job::Save` and `crates/sync/src/account.rs` in `Client::report_in`
+- What: The loopback test for HTTP 401 on the first balance confirms discovery can succeed and every balance can fail authentication while the report returns success. Verify and save then overwrites the previous Keychain item.
+- Better: Reject a replacement when a signed request reports an authentication failure, while retaining partial results for ordinary refreshes. Test that the previous key survives this sequence.
+- Seen before: no
+- Promoted: no
+
+### 2026-12-26, spec 6, a failed balance read drops the identity needed for relinking
+
+- Where: `crates/sync/src/account.rs:420`, PR #37 at `663605b`
+- What: A previously linked account has no fingerprint. Discovery returns a matching institution identity for both its disabled login and a new login. The unavailable row drops the identity. Two synthetic tests confirmed the report shape and that Add to plan takes a $10,000 opening total to $20,000.
+- Better: Carry validated identity on unavailable rows and reconcile it before offering imports. Keep the old balance until a usable replacement arrives.
+- Seen before: 2026-12-13, spec 6, two brokerage logins can double a joint balance
+- Promoted: yes, the identity and balance availability guideline in crates/sync/AGENTS.md
+
+### 2026-12-26, spec 5, native termination bypasses the pending-write guard
+
+- Where: `crates/app/src/main.rs:90`, PR #37 at `663605b`
+- What: The guard handles the app’s Quit action and window close. The macOS backend sends native termination to GPUI shutdown. A headless test called that shutdown immediately after committing a synthetic plan. It returned while disk still contained the previous plan.
+- Better: Keep ownership of pending writes through native termination and defer termination until persistence finishes. Exercise the platform shutdown entry point.
+- Seen before: 2026-12-13, spec 5, quitting can interrupt a plan or Keychain write
+- Promoted: yes, the native termination guideline in crates/app/AGENTS.md
+
+### 2026-12-26, spec 5, new dollar inputs expose the amount in Obfuscate mode
+
+- Where: `crates/app/src/editor/controls.rs:90` and `crates/app/src/editor/account.rs:47`, PR #37 at `663605b`
+- What: With Obfuscate on, entering 12345.67 into a new manual balance and moving focus left the digits in the field and the accessibility tree. The existing test checks that the edited balance saves.
+- Better: Mask editable dollar drafts in the rendered field and its accessible value. Test before save, after focus moves, and after submitting the draft.
+- Seen before: no
+- Promoted: no
+
+### 2026-12-26, spec 6, a same-day relink resets the chosen deposit cutoff
+
+- Where: `crates/app/src/model.rs:243`, PR #37 at `663605b`
+- What: A $10,000 linked balance and a $500 same-day deposit projected to $10,500 with Count separately. Relinking the same institution account at the same fetch instant reset the flag and reduced the zero-return projection to $10,000.
+- Better: Retain the chosen cutoff for the same fetch day when changing a connection. Apply the default on first attachment and on a new fetch day.
+- Seen before: 2026-12-13, spec 6, an intraday balance can already include the scheduled deposit
+- Promoted: yes, the deposit cutoff guideline in crates/app/AGENTS.md
+
+### 2026-12-26, spec 6, a local calendar date can reject a newer fetch instant
+
+- Where: `crates/app/src/model.rs:292`, PR #37 at `663605b`
+- What: A December 13 00:30 UTC snapshot was saved on December 13 in UTC. In US Eastern time a 03:00 UTC replacement is dated December 12. The app rejected the newer $10,500 and kept $10,000. With December 12 as today the saved date also failed core validation.
+- Better: Compare fetch instants for freshness and handle a change of local zone when deriving the projection date and cutoff.
+- Seen before: no
+- Promoted: no
+
+### 2026-12-26, spec 6, a transient portal refresh failure outlasts discovery
+
+- Where: `crates/app/src/connections.rs:257`, PR #37 at `663605b`
+- What: A synthetic network failure on the return from sign-in set the next check 30 minutes ahead of the current time. The pending portal lasts ten minutes, so accounts ready a minute later miss the remaining automatic discovery window.
+- Better: Retry transient failures on the portal cadence while the session is pending. Test the recovery without waiting on a real clock.
+- Seen before: 2026-12-13, spec 6, an empty account list loses the portal's pending state
+- Promoted: yes, the portal discovery guideline in crates/app/AGENTS.md
+
+### 2026-12-26, spec 5, the sidebar calls a reported balance an estimate
+
+- Where: `crates/app/src/view.rs:193`, PR #37 at `663605b`
+- What: With a December 1 balance of $10,000, a December 10 deposit of $500 and zero return, the December 13 sidebar announced “Estimated, $10,000” while the forecast announced an estimated starting balance of $10,500.
+- Better: Use the engine’s rolled opening balance for the estimate or label the raw amount with its reporting date.
+- Seen before: no
+- Promoted: no
+
+### 2026-12-26, spec 5, subtracting cumulative deposits changes a displayed month
+
+- Where: `crates/app/src/forecast/data.rs:74`, PR #37 at `663605b`
+- What: With deposits of $500.04 in December and $99.50 in January, subtracting the December cumulative from the January cumulative produced 99.49999999999994. The table formatter showed $99. The engine’s January segment was $99.50 and formatted to $100.
+- Better: Expose and use period flows from core. Test the monthly and yearly displays against the segment amounts at a half-dollar boundary.
+- Seen before: 2026-11-28, spec 4, a later month can add its buckets onto a huge cumulative total
+- Promoted: yes, the period flow guideline in crates/app/AGENTS.md
+
+### 2026-12-26, spec 5, the month picker has a single type and call site
+
+- Where: `crates/app/src/editor/controls.rs:330`, PR #37 at `663605b`
+- What: Searching the app found one Picker::new call, for the annual rule’s month. Choice and Picker carry a generic type through the select subscription for this one u8 field.
+- Better: Give the month picker a concrete type until another caller requires a generic control.
+- Seen before: 2026-11-28, spec 4 parts F and G, the account generator callback has one caller
+- Promoted: yes, the concrete call site guideline in AGENTS.md
+
+### 2026-12-26, spec 5, editor fields detach their change subscriptions
+
+- Where: `crates/app/src/editor/controls.rs:69` and `:350`, PR #37 at `663605b`
+- What: Constructing an input or month picker detaches its subscription to editor changes. The editor cannot release the subscription explicitly with the control as required by the desktop lifetime rules.
+- Better: Store the subscriptions in the editor or its controls and drop them with their owner.
+- Seen before: no
+- Promoted: no
